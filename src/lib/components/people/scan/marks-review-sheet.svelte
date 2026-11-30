@@ -344,36 +344,6 @@
         </div>
       </section>
 
-      {#if ratings.length > 0}
-        <section class="grid gap-2">
-          <h4 class="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-            Character ratings
-          </h4>
-          <div class="grid gap-1.5">
-            {#each ratings as rating, index (rating.attribute)}
-              <div class="flex items-center justify-between gap-3">
-                <Label for={`rating-${index}`} class="text-xs">
-                  {traitLabel(rating.attribute ?? "")}
-                </Label>
-                <div class="flex items-center gap-2">
-                  <Input
-                    id={`rating-${index}`}
-                    type="text"
-                    inputmode="numeric"
-                    pattern="[1-5]"
-                    class="w-14 text-center"
-                    value={rating.rate === null ? "" : String(rating.rate)}
-                    disabled={readOnly}
-                    oninput={(event) => updateRating(index, event.currentTarget.value)}
-                  />
-                  <span class="w-20 text-xs text-muted-foreground">{rating.remark ?? "—"}</span>
-                </div>
-              </div>
-            {/each}
-          </div>
-        </section>
-      {/if}
-
       {#if isDaycare}
         <p class="text-xs text-muted-foreground">
           DAYCARE records a learning outcome per subject, not marks. Each one is required.
@@ -462,6 +432,36 @@
             </tfoot>
           </table>
         </div>
+      {/if}
+
+      {#if ratings.length > 0}
+        <section class="grid gap-2">
+          <h4 class="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+            Character ratings
+          </h4>
+          <div class="grid gap-1.5">
+            {#each ratings as rating, index (rating.attribute)}
+              <div class="flex items-center justify-between gap-3">
+                <Label for={`rating-${index}`} class="text-xs">
+                  {traitLabel(rating.attribute ?? "")}
+                </Label>
+                <div class="flex items-center gap-2">
+                  <Input
+                    id={`rating-${index}`}
+                    type="text"
+                    inputmode="numeric"
+                    pattern="[1-5]"
+                    class="w-14 text-center"
+                    value={rating.rate === null ? "" : String(rating.rate)}
+                    disabled={readOnly}
+                    oninput={(event) => updateRating(index, event.currentTarget.value)}
+                  />
+                  <span class="w-20 text-xs text-muted-foreground">{rating.remark ?? "—"}</span>
+                </div>
+              </div>
+            {/each}
+          </div>
+        </section>
       {/if}
 
       <div class="grid gap-1.5">

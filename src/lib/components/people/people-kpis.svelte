@@ -14,7 +14,7 @@
   let props: Props = $props();
 </script>
 
-<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+<div class="hidden grid-cols-1 gap-3 sm:grid-cols-2 md:grid xl:grid-cols-4">
   {#if props.tab === "staff"}
     <div class="rounded-xl border border-border bg-card p-4 sm:col-span-2">
       <div class="flex flex-wrap items-end gap-x-6 gap-y-3">

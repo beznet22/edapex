@@ -381,3 +381,28 @@ describe("attendance is never invented", () => {
     expect(source).toContain("facts.attendance?.daysAbsent ?? 0");
   });
 });
+
+describe("review grid follows the printed report's order", () => {
+  it("puts ratings after the marks and before the remark", async () => {
+    const source = await readFile(
+      "src/lib/components/people/scan/marks-review-sheet.svelte",
+      "utf8"
+    );
+    const at = (needle: string) => source.indexOf(needle);
+
+    expect(at('id="days-opened"')).toBeGreaterThan(-1);
+    expect(at('id="days-opened"')).toBeLessThan(at("<table"));
+    expect(at("<table")).toBeLessThan(at("Character ratings"));
+    expect(at("Character ratings")).toBeLessThan(at('id="scan-remark"'));
+  });
+});
+
+describe("people KPI cards are desktop-only", () => {
+  // Aggregate counts with no per-row action: on a phone they push the first student below the
+  // fold, which is exactly what "the table is lost in view" described.
+  it("hides them below md", async () => {
+    const source = await readFile("src/lib/components/people/people-kpis.svelte", "utf8");
+    expect(source).toContain("hidden");
+    expect(source).toContain("md:grid");
+  });
+});

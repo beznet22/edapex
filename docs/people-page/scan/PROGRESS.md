@@ -133,6 +133,9 @@ Target: 6 documents minimum, 0 silent mis-grades, 2 known errors visibly catchab
 | 6.4 | Bulk publish with per-row outcomes | §6 Gate 4 | ✅ 2026-11-25 |
 | 6.5 | `pdf-preview-sheet` + `GET /api/people/marks/pdf/[studentId]` | §6 Gate 4 | ✅ 2026-11-25 |
 | 6.6 | Full row-action gating matrix | §6 Gate 4 | ✅ 2026-11-25 |
+| 6.7 | Overview completeness: attendance + character ratings in the grid | spec §4A | ✅ 2026-11-26 |
+| 6.8 | Grid order matches the printed report (attendance → marks → ratings → remark) | spec §4A | ✅ 2026-11-26 |
+| 6.9 | KPI cards desktop-only (`md:` up) | spec §4B | ✅ 2026-11-26 |
 | **G4** | **Gate 4 exit criterion** | §6 Gate 4 | ⬜ |
 
 ## Decision log
@@ -142,6 +145,10 @@ Deviations from the spec or plan, with the reason. Nothing here overrides a meas
 | Date | Decision | Why |
 | --- | --- | --- |
 | 2026-11-25 | **No Undo after capture** (spec §2C specified a 3 s Undo/Retake). Confirmation toast instead. | Extraction is dispatched immediately, so by the time Undo is tappable the request is server-side and cannot be safely cancelled. Offering it would be a fake affordance. Owner-approved. |
+| 2026-11-26 | People KPI cards hidden below `md`. | Aggregate counts with no per-row action; on a phone they consumed ~200px before the first student, which is what made the table feel lost. Owner-approved. |
+| 2026-11-26 | `View Mark` opens the same grid for `committed` rows; `published` is read-only. | Spec §4A labels the Uploaded action "View Mark (Edit)", so re-saving must be possible. `published` is excluded because changing a result a parent has received belongs to `Edit & Re-publish`, which re-sends the PDF. Guarded by `canCommitFrom`. |
+| 2026-11-26 | `/draft` falls back to `getStudentResult` when no envelope exists. | 647 of 648 students with marks predate this feature and have no `teacher_remarks.metadata`, so the grid was empty for almost the whole school. Envelope first (it may hold uncommitted edits), result stores second. |
+
 | 2026-11-25 | Reuse `AssessmentPublisherService` rather than a ~300-line publisher copy (plan §3, risk 11). | It already takes `studentIds[]`, handles concurrency and writes the `exam-<id>-<messageId>` timeline row. Removes the duplicate-code drift risk entirely. |
 | 2026-11-25 | Publish calls `resend: true` and enforces idempotency from the envelope, instead of changing the shared duplicate-send matcher. | Changing `isEmailAlreadySent` would alter legacy publish behaviour for every existing flow; the owner's rule is additive-only. |
 | 2026-11-25 | Name-led identity matching; admission number is weak corroboration only. | Teachers misremember or omit admission numbers but do not forget whose book they are holding. A wrong number never raises a warning by itself. |
