@@ -406,3 +406,56 @@ describe("people KPI cards are desktop-only", () => {
     expect(source).toContain("md:grid");
   });
 });
+
+describe("capture crops to the guide", () => {
+  it("draws the measured crop, not the whole frame", async () => {
+    const source = await readFile(
+      "src/routes/(chat)/people/scan/[studentId]/+page.svelte",
+      "utf8"
+    );
+    expect(source).toContain("measureGuideCrop");
+    expect(source).toContain("drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, width, height)");
+    // The unscaled full-frame draw survives only as the documented fallback.
+    const draws = source.match(/drawImage\(video[^)]*\)/g) ?? [];
+    expect(draws.some((call) => call.includes("crop.sx"))).toBe(true);
+    expect(draws.filter((call) => call.trim() === "drawImage(video, 0, 0)")).toHaveLength(1);
+  });
+
+  it("falls back to the full frame when the guide cannot be measured", async () => {
+    const source = await readFile(
+      "src/routes/(chat)/people/scan/[studentId]/+page.svelte",
+      "utf8"
+    );
+    expect(source).toContain("else context.drawImage(video, 0, 0);");
+  });
+
+  it("binds the guide element so the crop uses the drawn rect", async () => {
+    const source = await readFile(
+      "src/lib/components/people/scan/scan-viewfinder.svelte",
+      "utf8"
+    );
+    expect(source).toContain("bind:this={guide}");
+  });
+});
+
+describe("camera status has a single slot", () => {
+  it("no longer renders a second fixed overlay over the shutter", async () => {
+    const source = await readFile(
+      "src/routes/(chat)/people/scan/[studentId]/+page.svelte",
+      "utf8"
+    );
+    // The old block was `fixed inset-x-0 bottom-0 z-[60]`, which stacked on the shutter row.
+    expect(source).not.toContain("bottom-0 z-[60]");
+  });
+
+  it("lets an error win the status slot instead of being replaced by a hint", async () => {
+    const source = await readFile(
+      "src/lib/components/people/scan/scan-viewfinder.svelte",
+      "utf8"
+    );
+    const derived = source.slice(source.indexOf("const statusText"));
+    expect(derived.indexOf("if (errorMessage) return errorMessage")).toBeLessThan(
+      derived.indexOf("return hint")
+    );
+  });
+});

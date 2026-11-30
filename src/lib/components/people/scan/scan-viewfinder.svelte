@@ -17,6 +17,12 @@
    */
   let {
     video = $bindable<HTMLVideoElement | null>(null),
+    /**
+     * The A4 guide element, exposed so the parent can measure it and crop the capture to it.
+     * The crop must use the same rect that is drawn, or what the teacher framed is not what is
+     * sent.
+     */
+    guide = $bindable<HTMLElement | null>(null),
     stream = null,
     onclose,
     onshutter,
@@ -28,6 +34,7 @@
     onToggleAuto,
     quality = "unknown",
     hint = "",
+    errorMessage = "",
     capturing = false,
     countdown = null,
     studentLine = "",
@@ -37,6 +44,7 @@
     hasNext = false,
   }: {
     video?: HTMLVideoElement | null;
+    guide?: HTMLElement | null;
     stream?: MediaStream | null;
     onclose: () => void;
     onshutter: () => void;
@@ -48,6 +56,8 @@
     onToggleAuto?: () => void;
     quality?: QualityVerdict;
     hint?: string;
+    /** Shown in the single status slot; replaces the parent's separate fixed overlay. */
+    errorMessage?: string;
     capturing?: boolean;
     countdown?: number | null;
     studentLine?: string;
@@ -66,6 +76,17 @@
       video.srcObject = stream;
       void video.play().catch(() => undefined);
     }
+  });
+
+  /**
+   * One line of status, in priority order. An error wins and is styled as an error, so a failure
+   * is never silently replaced by a quality hint.
+   */
+  const statusText = $derived.by(() => {
+    if (errorMessage) return errorMessage;
+    if (countdown !== null) return `Hold steady… ${countdown}`;
+    if (capturing) return "Saving capture…";
+    return hint;
   });
 
   const guideTone = $derived(
@@ -162,17 +183,31 @@
   <!-- Static A4 portrait guide (1:1.414). No contour detection, no snapping polygon. -->
   <div class="relative flex min-h-0 flex-1 items-center justify-center px-6 py-4">
     <div
+      bind:this={guide}
       class={cn(
         "aspect-[1/1.414] h-[52vh] max-h-full w-auto max-w-full rounded-md border-2 transition-colors sm:h-[62vh]",
         guideTone
       )}
     ></div>
+  </div>
 
-    {#if hint}
+  <!--
+    Single status slot. Previously the hint floated at the bottom of the guide *and* the parent
+    drew a fixed overlay at bottom-0, so the hint, the error and the shutter button could stack on
+    top of each other. One line, reserved height, between the guide and the controls.
+  -->
+  <div class="relative flex min-h-8 items-center justify-center px-6 text-center">
+    {#if statusText}
       <span
-        class="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-center text-xs font-medium text-white"
+        class={cn(
+          "max-w-full truncate rounded-full px-3 py-1 text-xs font-medium",
+          errorMessage
+            ? "bg-destructive text-destructive-foreground"
+            : "bg-black/70 text-white"
+        )}
+        aria-live="polite"
       >
-        {hint}
+        {statusText}
       </span>
     {/if}
   </div>
