@@ -22,12 +22,22 @@ import {
   updateStudentAction,
 } from "./people-student-actions";
 
-export const load: PageServerLoad = async ({ locals, url }) => {
+export const load: PageServerLoad = async ({ locals, url, parent }) => {
   if (!locals.user) {
     throw error(401, "Sign in to view people");
   }
 
-  return await loadPeoplePage({ user: locals.user, url });
+  // The prelude and the provider are already resolved by the layout; this load only pays for the
+  // open tab's query. The provider must be reused rather than rebuilt, or its configuration cache
+  // is lost and the settings/year/exam-type queries run a second time.
+  const { prelude, allowedClasses } = await parent();
+  return await loadPeoplePage({
+    user: locals.user,
+    url,
+    prelude,
+    allowedClasses,
+    provider: locals.peopleProvider,
+  });
 };
 
 export const actions: Actions = {

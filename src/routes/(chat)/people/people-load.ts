@@ -1,23 +1,19 @@
 import { error } from "@sveltejs/kit";
-import { getDatabase } from "$lib/server/db";
-import { ScopedRepositoryProvider } from "$lib/server/mastra/scoped-repository";
-import { createTenantContext } from "$lib/server/mastra/tenant-context";
-import { AssignmentRepository } from "$lib/server/repository/assignment.repo";
 import { ParentRepository } from "$lib/server/repository/parent.repo";
-import { ResultsRepository } from "$lib/server/repository/result.repo";
 import { StaffRepository } from "$lib/server/repository/staff.repo";
 import { StudentRepository } from "$lib/server/repository/student.repo";
 import { SettingsService } from "$lib/server/service/settings.service";
-import {
-  canAccessPeople,
-  canSelfAssign,
-  isAdminOrIt,
-  resolveSelectedClass,
-} from "$lib/server/people/people-access";
+import { canSelfAssign, resolveSelectedClass } from "$lib/server/people/people-access";
 import { parsePeopleParams } from "$lib/server/people/people-params";
 import { countScanStatuses, getScanStatuses, type ScanStatusCounts } from "$lib/server/people/scan/scan-status";
 import type { AuthUser } from "$lib/types/auth-types";
-import type { ClassSection } from "$lib/types/result-types";
+import {
+  createPeopleProvider,
+  repositoriesFor,
+  toClassOptions,
+  type PeoplePrelude,
+} from "./people-prelude";
+import type { ScopedRepositoryProvider } from "$lib/server/mastra/scoped-repository";
 import type {
   AssignmentConfig,
   ClassOption,
@@ -25,73 +21,21 @@ import type {
   StudentRosterRow,
 } from "$lib/server/people/people-types";
 
-function toClassOptions(rows: ClassSection[]): ClassOption[] {
-  const options: ClassOption[] = [];
-  for (const row of rows) {
-    if (row.classId === null || row.sectionId === null) continue;
-    options.push({
-      classId: row.classId,
-      className: row.className,
-      sectionId: row.sectionId,
-      sectionName: row.sectionName,
-    });
-  }
-  return options;
-}
-
 export async function loadPeoplePage(input: {
   user: AuthUser;
   url: URL;
+  /** From the layout load, so a tab click does not recompute it. */
+  prelude: PeoplePrelude;
+  allowedClasses: ClassOption[];
+  /** The request-scoped provider from the layout, carrying its warm configuration cache. */
+  provider?: ScopedRepositoryProvider;
 }): Promise<PeoplePageData> {
-  const { user, url } = input;
-
-  if (!canAccessPeople(user)) {
-    throw error(403, "You do not have access to the people directory");
-  }
-
-  const canManage = isAdminOrIt(user);
-  const staffId = typeof user.staffId === "number" && user.staffId > 0 ? user.staffId : null;
-  const schoolId = user.schoolId ?? 1;
+  const { user, url, prelude, allowedClasses } = input;
+  const { canManage, staffId, schoolId, academicId, viewer } = prelude;
   const filters = parsePeopleParams({ searchParams: url.searchParams, canManage });
 
-  const db = await getDatabase();
-  const tenant = createTenantContext({
-    schoolId,
-    userId: user.id,
-    staffId: staffId ?? undefined,
-  });
-  const provider = new ScopedRepositoryProvider(db, tenant);
-  const results = provider.getRepo(ResultsRepository);
-  const assignments = provider.getRepo(AssignmentRepository);
-
-  const activeYear = await results.getActiveAcademicYear();
-  const academicId = activeYear?.id ?? null;
-
-  let allowedClasses: ClassOption[] = [];
-  if (filters.tab === "students" && academicId !== null) {
-    if (canManage) {
-      allowedClasses = toClassOptions(
-        await results.getClassSections({ schoolId, academicId })
-      );
-    } else if (staffId !== null) {
-      allowedClasses = await results.getAssignedClassSections({ staffId, schoolId, academicId });
-    }
-  }
-
-  let hasActiveAssignments = true;
-  if (!canManage && academicId !== null) {
-    if (allowedClasses.length > 0) {
-      hasActiveAssignments = true;
-    } else if (staffId !== null) {
-      const eligibility = await assignments.getEligibility({ staffId, schoolId, academicId });
-      hasActiveAssignments = eligibility.activeAssignments > 0;
-    } else {
-      hasActiveAssignments = false;
-    }
-  }
-
-  const noClassAssigned =
-    !canManage && staffId !== null && academicId !== null && !hasActiveAssignments;
+  const shared = input.provider ?? (await createPeopleProvider({ user, schoolId, staffId }));
+  const { provider, results, assignments } = repositoriesFor(shared);
 
   let staff: PeoplePageData["staff"];
   let parents: PeoplePageData["parents"];
@@ -206,7 +150,7 @@ export async function loadPeoplePage(input: {
     };
   }
 
-  if (!canManage && filters.tab === "students" && noClassAssigned) {
+  if (!canManage && filters.tab === "students" && viewer.noClassAssigned) {
     const enabled = await new SettingsService(schoolId).getTeacherSelfAssignEnabled();
     const eligible = canSelfAssign({
       enabled,
@@ -240,12 +184,7 @@ export async function loadPeoplePage(input: {
   return {
     tab: filters.tab,
     canManage,
-    viewer: {
-      staffId,
-      allowedClasses,
-      hasActiveAssignments,
-      noClassAssigned,
-    },
+    viewer,
     filters,
     assignment,
     staff,
