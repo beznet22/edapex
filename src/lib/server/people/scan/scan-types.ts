@@ -58,6 +58,15 @@ export interface ScanFailure {
   at: string;
 }
 
+/** What the photographed page itself said. Evidence only — never an identity source. */
+export interface PaperIdentity {
+  fullName: string;
+  admissionNo: number;
+  className: string;
+  level: "match" | "uncertain" | "mismatch";
+  similarity: number;
+}
+
 export interface ScanEnvelope {
   v: typeof ENVELOPE_VERSION;
   status: ScanStatusKey;
@@ -70,6 +79,8 @@ export interface ScanEnvelope {
   validation: ScanValidation;
   extraction: ScanExtractionMeta | null;
   failure: ScanFailure | null;
+  /** Absent on envelopes written before this field existed. */
+  paperIdentity?: PaperIdentity | null;
 }
 
 const documentSchema = z.object({
@@ -77,6 +88,19 @@ const documentSchema = z.object({
   bytes: z.number().int().nonnegative(),
   width: z.number().int().positive(),
   height: z.number().int().positive(),
+});
+
+/**
+ * What the paper itself said, kept for the review grid's mismatch banner. Identity is always
+ * taken from the DB — this is never a source of truth, only evidence that the page and the row
+ * may not be the same child.
+ */
+const paperIdentitySchema = z.object({
+  fullName: z.string(),
+  admissionNo: z.number(),
+  className: z.string(),
+  level: z.enum(["match", "uncertain", "mismatch"]),
+  similarity: z.number(),
 });
 
 const validationSchema = z.object({
@@ -117,6 +141,11 @@ const envelopeSchema = z.object({
   validation: validationSchema,
   extraction: extractionSchema.nullable(),
   failure: failureSchema.nullable(),
+  /**
+   * Optional so envelopes written before this field existed still parse: an old draft simply has
+   * no paper identity to show, which is honest, rather than failing to load.
+   */
+  paperIdentity: paperIdentitySchema.nullable().optional().default(null),
 });
 
 export const emptyValidation = (): ScanValidation => ({
@@ -143,6 +172,9 @@ export const createEnvelope = (input: {
     validation: emptyValidation(),
     extraction: null,
     failure: null,
+    // Explicit so a fresh envelope round-trips byte-identically through `parseEnvelope`, which
+    // defaults this field to null for envelopes written before it existed.
+    paperIdentity: null,
   };
 };
 

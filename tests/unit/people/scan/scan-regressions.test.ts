@@ -507,3 +507,42 @@ describe("camera reports the capture pipeline as it happens", () => {
     expect(source).toContain("const busy = $derived(phase !== \"idle\" || capturing)");
   });
 });
+
+describe("paper identity survives to review", () => {
+  // The grid has a mismatch banner keyed on `paperName`, but identity is DB-only and the paper's
+  // reading was discarded at extract time — so the banner could never fire for a photographed
+  // page. It is now stored in the envelope as evidence, never as an identity source.
+  it("persists the paper reading alongside the match verdict", async () => {
+    const source = await readFile("src/routes/api/people/marks/extract/+server.ts", "utf8");
+    expect(source).toContain("paperIdentity: {");
+    expect(source).toContain("level: finalCheck.identity.level");
+    expect(source).toContain("similarity: finalCheck.identity.similarity");
+  });
+
+  it("returns it from the draft route", async () => {
+    const source = await readFile("src/routes/api/people/marks/draft/+server.ts", "utf8");
+    expect(source).toContain("paperIdentity: envelope.paperIdentity ?? null");
+  });
+
+  it("keeps envelopes written before the field existed parseable", async () => {
+    const { parseEnvelope, serializeEnvelope, createEnvelope } = await import(
+      "$lib/server/people/scan/scan-types"
+    );
+    const envelope = createEnvelope({
+      captureId: "cap-1",
+      document: { path: "a.jpg", bytes: 10, width: 100, height: 140 },
+    });
+
+    // An old envelope is the serialized form with the key absent.
+    const legacy = { ...envelope } as Record<string, unknown>;
+    delete legacy.paperIdentity;
+    expect(parseEnvelope(JSON.stringify(legacy))?.paperIdentity ?? null).toBeNull();
+
+    // And a new one round-trips.
+    const withPaper = { ...envelope, paperIdentity: {
+      fullName: "AMIRA KANYITOR", admissionNo: 521, className: "2B",
+      level: "match" as const, similarity: 1,
+    } };
+    expect(parseEnvelope(serializeEnvelope(withPaper))?.paperIdentity?.fullName).toBe("AMIRA KANYITOR");
+  });
+});

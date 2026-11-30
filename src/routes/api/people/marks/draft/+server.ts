@@ -55,6 +55,7 @@ export const GET: RequestHandler = async ({ url, locals }) =>
           // `published` is read-only: changing a result a parent already received must go through
           // `Edit & Re-publish`, which re-sends the PDF.
           readOnly: envelope.status === "published",
+          paperIdentity: envelope.paperIdentity ?? null,
           imageUrl:
             envelope.document && envelope.status !== "queued"
               ? `/api/people/marks/image/${envelope.captureId}?student=${studentId}&exam=${examTypeId}`
@@ -96,6 +97,8 @@ export const GET: RequestHandler = async ({ url, locals }) =>
           failure: null,
           captureId: envelope?.captureId ?? null,
           readOnly: published,
+          // Legacy committed rows predate the envelope, so there is nothing the paper said.
+          paperIdentity: null,
           imageUrl: null,
         },
         { headers: { "cache-control": "no-store" } }
@@ -112,6 +115,7 @@ export const GET: RequestHandler = async ({ url, locals }) =>
         failure: envelope?.failure ?? null,
         captureId: envelope?.captureId ?? null,
         readOnly: false,
+        paperIdentity: envelope?.paperIdentity ?? null,
         imageUrl: null,
       },
       { headers: { "cache-control": "no-store" } }

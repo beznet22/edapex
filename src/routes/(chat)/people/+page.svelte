@@ -163,12 +163,14 @@
         errors?: string[];
         imageUrl?: string | null;
         readOnly?: boolean;
+        paperIdentity?: { fullName?: string } | null;
       };
 
       reviewMarkSheet = payload.marksheet ?? null;
       reviewWarnings = payload.warnings ?? [];
       reviewErrors = payload.errors ?? [];
       reviewReadOnly = payload.readOnly ?? false;
+      reviewPaperName = payload.paperIdentity?.fullName ?? null;
       reviewImageUrl = payload.imageUrl ?? null;
 
       // Nothing came back for a row the roster claimed was reviewable — say so instead of

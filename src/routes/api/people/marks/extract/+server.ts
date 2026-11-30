@@ -157,6 +157,14 @@ export const POST: RequestHandler = async ({ request, url, locals }) =>
             ...(extraction.pageConfidence === "low" ? ["page legibility was low"] : []),
           ],
         },
+        // Kept so the review grid can warn that the page names someone else. Never used as an
+        // identity source — see the mapper's note. The mapper returns the paper's reading and the
+        // match verdict separately; the envelope stores them together.
+        paperIdentity: {
+          ...finalCheck.paperIdentity,
+          level: finalCheck.identity.level,
+          similarity: finalCheck.identity.similarity,
+        },
       });
       await writeScanEnvelope({ ...key, envelope: draft });
 
