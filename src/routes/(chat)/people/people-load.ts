@@ -106,9 +106,11 @@ export async function loadPeoplePage(input: {
       (examTypeOptions.length > 0 ? examTypeOptions[examTypeOptions.length - 1].id : null);
 
     let scanCounts: ScanStatusCounts | null = null;
+    let activeRosterCount = 0;
 
     if (selected !== null && academicId !== null) {
-      const roster = await provider.getRepo(StudentRepository).getClassRosterPage({
+      const studentRepo = provider.getRepo(StudentRepository);
+      const roster = await studentRepo.getClassRosterPage({
         schoolId,
         academicId,
         classId: selected.classId,
@@ -118,6 +120,7 @@ export async function loadPeoplePage(input: {
         dir: filters.dir,
         page: filters.page,
         pageSize: filters.pageSize,
+        includeInactive: filters.includeInactive,
       });
       rows = roster.rows;
       total = roster.total;
@@ -134,7 +137,30 @@ export async function loadPeoplePage(input: {
           ...row,
           scanStatus: statuses.get(row.id) ?? "not_uploaded",
         }));
-        scanCounts = countScanStatuses(statuses);
+
+        /**
+         * Counts are class-wide, not page-wide.
+         *
+         * They used to be derived from the current page, so a class with 3 ungraded pupils across
+         * two pages reported "1" — which reads as "one left" when it means "one here". Publish
+         * gating also needs the whole class, since a partial publish hands some parents a result
+         * before the rest of the class has one.
+         */
+        const classIds = await studentRepo.getActiveRosterStudentIds({
+          schoolId,
+          academicId,
+          classId: selected.classId,
+          sectionId: selected.sectionId,
+          includeInactive: filters.includeInactive,
+        });
+        const classStatuses = await getScanStatuses({
+          schoolId,
+          academicId,
+          examTypeId: selectedExamTypeId,
+          studentIds: classIds,
+        });
+        scanCounts = countScanStatuses(classStatuses);
+        activeRosterCount = classIds.length;
       }
     }
 
@@ -147,6 +173,7 @@ export async function loadPeoplePage(input: {
       examTypes: examTypeOptions,
       selectedExamTypeId,
       scanCounts,
+      activeRosterCount,
     };
   }
 

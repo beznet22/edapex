@@ -366,6 +366,16 @@ export class StudentRepository extends BaseRepository {
     dir: SortDir;
     page: number;
     pageSize: number;
+    /**
+     * Include students whose `sm_students.active_status` is not 1.
+     *
+     * The roster filters `student_records.active_status`, but the status pill reads
+     * `sm_students.active_status` — different columns that disagree for 7 students in the dev
+     * database (record active, student removed). Those pupils therefore showed up in the roster
+     * wearing an "Inactive" badge, which reads as a broken filter. A removed student is only shown
+     * when the viewer explicitly asks, matching the staff tab.
+     */
+    includeInactive?: boolean;
   }): Promise<{ rows: StudentRosterRow[]; total: number; stats: StudentStats }> {
     return this.withErrorHandling(async () => {
       const { schoolId, academicId, classId, sectionId, q, dir, page, pageSize } = params;
@@ -378,6 +388,10 @@ export class StudentRepository extends BaseRepository {
         eq(studentRecords.activeStatus, 1),
         eq(studentRecords.isGraduate, 0),
       ];
+      // A student removed from the school must not appear on a class roster by default. When the
+      // viewer opts in, both columns have to agree, so re-activated pupils are not hidden by a
+      // stale record flag.
+      if (!params.includeInactive) conditions.push(eq(smStudents.activeStatus, 1));
       if (q) {
         const pattern = `%${q}%`;
         conditions.push(
@@ -445,6 +459,43 @@ export class StudentRepository extends BaseRepository {
 
       return { rows, total, stats };
     }, "getClassRosterPage");
+  }
+
+  /**
+   * Every active student in one class/section for a year, ids only.
+   *
+   * Publish gating is a class-wide question ("is the whole class verified?"), but the roster is
+   * paginated, so the page's own rows cannot answer it. This deliberately mirrors
+   * `getClassRosterPage`'s filters — same active/graduate/default rules — so the gate and the list
+   * can never disagree about who is in the class.
+   */
+  async getActiveRosterStudentIds(params: {
+    schoolId: number;
+    academicId: number;
+    classId: number;
+    sectionId: number;
+    includeInactive?: boolean;
+  }): Promise<number[]> {
+    return this.withErrorHandling(async () => {
+      const conditions = [
+        eq(studentRecords.schoolId, params.schoolId),
+        eq(studentRecords.academicId, params.academicId),
+        eq(studentRecords.classId, params.classId),
+        eq(studentRecords.sectionId, params.sectionId),
+        eq(studentRecords.isDefault, 1),
+        eq(studentRecords.activeStatus, 1),
+        eq(studentRecords.isGraduate, 0),
+      ];
+      if (!params.includeInactive) conditions.push(eq(smStudents.activeStatus, 1));
+
+      const rows = await this.db
+        .select({ id: smStudents.id })
+        .from(smStudents)
+        .innerJoin(studentRecords, eq(smStudents.id, studentRecords.studentId))
+        .where(and(...conditions));
+
+      return rows.map((row) => row.id);
+    }, "getActiveRosterStudentIds");
   }
 
   /**

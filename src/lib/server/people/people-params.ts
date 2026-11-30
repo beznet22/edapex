@@ -123,7 +123,8 @@ export function parsePeopleParams(input: {
     dir,
     page,
     pageSize,
-    includeInactive: false,
+    // Students follow the same opt-in as staff: a removed pupil is hidden unless asked for.
+    includeInactive: searchParams.get("includeInactive") === "true",
     allYears: false,
     classId: positiveInt(searchParams.get("classId")),
     sectionId: positiveInt(searchParams.get("sectionId")),

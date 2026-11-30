@@ -191,7 +191,8 @@ export type StudentFilters = {
   dir: SortDir;
   page: number;
   pageSize: number;
-  includeInactive: false;
+  /** Opt-in, matching staff: a removed student is hidden from the roster by default. */
+  includeInactive: boolean;
   allYears: false;
   classId: number | null;
   sectionId: number | null;
@@ -251,5 +252,10 @@ export type PeoplePageData = {
       published: number;
       failed: number;
     } | null;
+    /**
+     * How many students the class holds, across all pages. Publish gating compares
+     * `scanCounts.committed + published` against this, so a partly-verified class cannot publish.
+     */
+    activeRosterCount?: number;
   };
 };

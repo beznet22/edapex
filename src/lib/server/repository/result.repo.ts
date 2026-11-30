@@ -475,19 +475,33 @@ export class ResultsRepository extends BaseRepository {
       ]);
 
       const { classId, sectionId } = student;
+      /**
+       * Class results feed the highest/lowest average shown on every report.
+       *
+       * A student removed from the school must not set the class bounds, so the join excludes
+       * anyone whose `sm_students.active_status` is not 1. `sm_result_stores.active_status` alone
+       * is not enough: it describes the row, and a removed pupil's rows stay active. The academy
+       * year is scoped too, so a repeat year cannot mix cohorts.
+       */
       const classResults =
         classId && sectionId
           ? await this.db
-            .select()
+            .select({ result: schema.smResultStores })
             .from(schema.smResultStores)
+            .innerJoin(
+              schema.smStudents,
+              eq(schema.smStudents.id, schema.smResultStores.studentId)
+            )
             .where(
               and(
                 eq(schema.smResultStores.examTypeId, examId),
                 eq(schema.smResultStores.classId, classId),
                 eq(schema.smResultStores.sectionId, sectionId),
-                eq(schema.smResultStores.activeStatus, 1)
+                eq(schema.smResultStores.activeStatus, 1),
+                eq(schema.smStudents.activeStatus, 1)
               )
             )
+            .then((rows) => rows.map((row) => row.result))
           : [];
 
       return {

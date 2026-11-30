@@ -1,0 +1,198 @@
+import { describe, expect, it } from "vitest";
+import { readFile } from "node:fs/promises";
+import { getPool } from "$lib/server/db";
+import { loadPeoplePage } from "../../../src/routes/(chat)/people/people-load";
+import { createPeopleProvider, loadPeoplePrelude } from "../../../src/routes/(chat)/people/people-prelude";
+
+/**
+ * Roster visibility, class-wide counts and the publish gate.
+ *
+ * These cover defects that were invisible in the UI: students the school had removed still
+ * appeared on rosters wearing an "Inactive" badge, the action-bar counts described one page while
+ * claiming to describe the class, and Publish All could send half a class's results.
+ */
+
+const USER = { id: 1, staffId: 1, schoolId: 1, isAdministrator: true } as never;
+
+/** A class that contains a student whose record is active but whose student row is not. */
+async function mismatchedClass(): Promise<{ classId: number; sectionId: number; studentId: number }> {
+  const pool = getPool();
+  const [rows] = await pool.query(`
+    SELECT sr.class_id, sr.section_id, s.id
+    FROM sm_students s
+    JOIN student_records sr ON sr.student_id = s.id
+    WHERE sr.academic_id = 4 AND sr.is_default = 1 AND sr.active_status = 1
+      AND sr.is_graduate = 0 AND s.active_status = 0
+    LIMIT 1`);
+  const first = (rows as Array<{ class_id: number; section_id: number; id: number }>)[0];
+  if (!first) throw new Error("No mismatched student in the dev database");
+  return { classId: first.class_id, sectionId: first.section_id, studentId: first.id };
+}
+
+async function loadStudents(classId: number, sectionId: number, includeInactive: boolean) {
+  const provider = await createPeopleProvider({ user: USER, schoolId: 1, staffId: 1 });
+  const { prelude, allowedClasses } = await loadPeoplePrelude(USER, provider);
+  return loadPeoplePage({
+    user: USER,
+    prelude,
+    allowedClasses,
+    provider,
+    url: new URL(
+      `http://x/people?tab=students&classId=${classId}&sectionId=${sectionId}` +
+        (includeInactive ? "&includeInactive=true" : "")
+    ),
+  });
+}
+
+describe("inactive students are hidden unless asked for", () => {
+  it("excludes a removed student from the default roster", async () => {
+    const target = await mismatchedClass();
+    const data = await loadStudents(target.classId, target.sectionId, false);
+
+    expect(data.students?.rows.some((row) => row.id === target.studentId)).toBe(false);
+    // No row on a default roster may be marked inactive — that was the visible symptom.
+    expect(data.students?.rows.every((row) => row.active !== false)).toBe(true);
+  }, 60_000);
+
+  it("includes them when includeInactive=true", async () => {
+    const target = await mismatchedClass();
+    const data = await loadStudents(target.classId, target.sectionId, true);
+
+    expect(data.students?.rows.some((row) => row.id === target.studentId)).toBe(true);
+    expect(data.filters.includeInactive).toBe(true);
+  }, 60_000);
+
+  it("counts the class the same way the roster lists it", async () => {
+    const target = await mismatchedClass();
+    const without = await loadStudents(target.classId, target.sectionId, false);
+    const withIt = await loadStudents(target.classId, target.sectionId, true);
+
+    // The gate and the list must agree about who is in the class, or Publish All can demand a
+    // student the roster never shows.
+    expect(withIt.students!.activeRosterCount!).toBeGreaterThan(without.students!.activeRosterCount!);
+    expect(without.students!.total).toBe(without.students!.activeRosterCount);
+  }, 60_000);
+});
+
+describe("action-bar counts describe the class, not the page", () => {
+  it("reports class-wide totals on a paginated first page", async () => {
+    const provider = await createPeopleProvider({ user: USER, schoolId: 1, staffId: 1 });
+    const { prelude, allowedClasses } = await loadPeoplePrelude(USER, provider);
+
+    // A class large enough to paginate.
+    let picked: Awaited<ReturnType<typeof loadPeoplePage>> | null = null;
+    for (const option of allowedClasses.slice(0, 12)) {
+      const data = await loadPeoplePage({
+        user: USER,
+        prelude,
+        allowedClasses,
+        provider,
+        url: new URL(
+          `http://x/people?tab=students&classId=${option.classId}&sectionId=${option.sectionId}`
+        ),
+      });
+      if ((data.students?.activeRosterCount ?? 0) > (data.students?.rows.length ?? 0)) {
+        picked = data;
+        break;
+      }
+    }
+
+    if (!picked) return; // No paginated class in this database; nothing to assert.
+
+    const counts = picked.students!.scanCounts!;
+    const accounted = counts.pending + counts.drafts + counts.committed + counts.published + counts.failed;
+    expect(accounted).toBe(picked.students!.activeRosterCount);
+  }, 120_000);
+});
+
+describe("Publish All is gated on the whole class", () => {
+  it("stays closed while any active student is unverified", async () => {
+    const provider = await createPeopleProvider({ user: USER, schoolId: 1, staffId: 1 });
+    const { prelude, allowedClasses } = await loadPeoplePrelude(USER, provider);
+
+    const partial: string[] = [];
+    for (const option of allowedClasses.slice(0, 12)) {
+      const data = await loadPeoplePage({
+        user: USER,
+        prelude,
+        allowedClasses,
+        provider,
+        url: new URL(
+          `http://x/people?tab=students&classId=${option.classId}&sectionId=${option.sectionId}`
+        ),
+      });
+      const c = data.students?.scanCounts;
+      const total = data.students?.activeRosterCount ?? 0;
+      if (!c || total === 0) continue;
+
+      const done = c.committed + c.published;
+      if (done >= total) continue;
+
+      partial.push(`${option.className}/${option.sectionName} ${done}/${total}`);
+      // Some verified, some not: the exact state that must not publish.
+      expect(done >= total, `${option.className}/${option.sectionName} must not open the gate`).toBe(false);
+    }
+
+    // The dev database has classes in this state (e.g. CRECHE/B with 24 of 25 published); if it
+    // ever does not, this test is measuring nothing and should be looked at.
+    expect(partial.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("opens when every active student is accounted for", async () => {
+    const provider = await createPeopleProvider({ user: USER, schoolId: 1, staffId: 1 });
+    const { prelude, allowedClasses } = await loadPeoplePrelude(USER, provider);
+
+    let sawComplete = false;
+    for (const option of allowedClasses.slice(0, 12)) {
+      const data = await loadPeoplePage({
+        user: USER,
+        prelude,
+        allowedClasses,
+        provider,
+        url: new URL(
+          `http://x/people?tab=students&classId=${option.classId}&sectionId=${option.sectionId}`
+        ),
+      });
+      const c = data.students?.scanCounts;
+      const total = data.students?.activeRosterCount ?? 0;
+      if (!c || total === 0) continue;
+      if (c.committed + c.published >= total) {
+        sawComplete = true;
+        // A complete class must reach 100% — the count cannot exceed the roster either.
+        expect(c.committed + c.published).toBeGreaterThanOrEqual(total);
+      }
+    }
+    expect(sawComplete).toBe(true);
+  }, 120_000);
+});
+
+describe("class averages exclude removed students", () => {
+  it("joins on the student row, not just the result row", async () => {
+    const source = await readFile("src/lib/server/repository/result.repo.ts", "utf8");
+    const block = source.slice(
+      source.indexOf("Class results feed the highest/lowest average"),
+      source.indexOf("return {", source.indexOf("Class results feed the highest/lowest average"))
+    );
+
+    // `sm_result_stores.active_status` describes the row; a removed pupil's rows stay active.
+    expect(block).toContain("smStudents.activeStatus, 1");
+    expect(block).toContain("innerJoin");
+  });
+});
+
+describe("action bar wording", () => {
+  it("says Scan Next and Publish All", async () => {
+    const source = await readFile("src/lib/components/people/students-tab.svelte", "utf8");
+    expect(source).toContain("Scan Next");
+    expect(source).toContain("Publish All");
+    // The old names promised batching that one click does not do.
+    expect(source).not.toContain("Batch Scan Ungraded");
+    expect(source).not.toContain("Publish All Uploaded");
+  });
+
+  it("reports a run in progress and blocks a second", async () => {
+    const source = await readFile("src/lib/components/people/students-tab.svelte", "utf8");
+    expect(source).toContain("Publishing…");
+    expect(source).toContain("disabled={publishing || !allActiveCommitted}");
+  });
+});

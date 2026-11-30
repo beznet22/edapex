@@ -288,6 +288,23 @@
     void countQueuedCaptures().then((count) => (queuedCount = count));
   });
   let publishBusy = $state(false);
+
+  /**
+   * Publishing is all-or-nothing per class.
+   *
+   * The comparison is class-wide, not page-wide: `scanCounts` now counts the whole class while
+   * `rows` is one page. Both `committed` and `published` count as done, so a class does not become
+   * un-publishable again once its first student has gone out.
+   *
+   * This gates *disclosure*, not arithmetic — class averages read `sm_result_stores`, which commit
+   * writes, so they are already complete before anybody publishes.
+   */
+  const allActiveCommitted = $derived.by(() => {
+    const counts = students?.scanCounts;
+    const total = students?.activeRosterCount ?? 0;
+    if (!counts || total === 0) return false;
+    return counts.committed + counts.published >= total;
+  });
   let publishSummary = $state<string | null>(null);
 
   const selectedExamTypeId = $derived(data.students?.selectedExamTypeId ?? null);
@@ -401,6 +418,10 @@
               onreview={handleReview}
               onviewresult={openResult}
               onpublishall={() => void handlePublishAll()}
+              onfilter={handleFilter}
+              includeInactive={filters.includeInactive}
+              publishing={publishBusy}
+              allActiveCommitted={allActiveCommitted}
             />
           {/if}
         </div>

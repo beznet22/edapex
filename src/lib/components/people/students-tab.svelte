@@ -7,6 +7,8 @@
   import PeopleEmptyState from "./people-empty-state.svelte";
   import PeopleSelect from "./people-select.svelte";
   import PersonCell from "./person-cell.svelte";
+  import { Checkbox } from "$lib/components/ui/checkbox";
+  import { Label } from "$lib/components/ui/label";
   import StatusPill from "./status-pill.svelte";
   import StudentClassPicker from "./student-class-picker.svelte";
   import StudentDetailDialog from "./student-detail-dialog.svelte";
@@ -36,6 +38,10 @@
     onreview,
     onviewresult,
     onpublishall,
+    onfilter,
+    includeInactive = false,
+    publishing = false,
+    allActiveCommitted = false,
   }: {
     classes: ClassOption[];
     selected: ClassOption | null;
@@ -63,6 +69,17 @@
     onreview: (row: StudentRosterRow) => void;
     onviewresult: (row: StudentRosterRow) => void;
     onpublishall: () => void;
+    onfilter: (patch: { includeInactive: boolean }) => void;
+    /** Mirrors the URL filter so the checkbox reflects what the server actually did. */
+    includeInactive?: boolean;
+    /** A publish run is in flight; the button reports it and blocks a second start. */
+    publishing?: boolean;
+    /**
+     * Every **active** student is committed. Publishing early would hand some parents a result
+     * before the rest of the class, which is a disclosure decision, not a computation one —
+     * class averages come from `sm_result_stores`, which committing writes, not publishing.
+     */
+    allActiveCommitted?: boolean;
   } = $props();
 
   const columns = [
@@ -142,11 +159,26 @@
         if (next) oncapture(next);
       }}
     >
-      Batch Scan Ungraded ({uploadable})
+      Scan Next
     </Button>
-    <Button variant="outline" size="sm" disabled={committedCount === 0} onclick={onpublishall}>
-      Publish All Uploaded ({committedCount}/{rows.length})
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={publishing || !allActiveCommitted}
+      onclick={onpublishall}
+    >
+      {publishing ? "Publishing…" : "Publish All"}
     </Button>
+    <div class="flex items-center gap-2">
+      <Checkbox
+        id="students-include-inactive"
+        checked={includeInactive}
+        onCheckedChange={(next) => onfilter({ includeInactive: next === true })}
+      />
+      <Label for="students-include-inactive" class="text-xs font-normal text-muted-foreground">
+        Include inactive
+      </Label>
+    </div>
     {#if draftCount > 0}
       <span class="text-xs font-medium text-muted-foreground">
         {draftCount} draft{draftCount === 1 ? "" : "s"} awaiting review
