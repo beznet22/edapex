@@ -196,3 +196,39 @@ describe("action bar wording", () => {
     expect(source).toContain("disabled={publishing || !allActiveCommitted}");
   });
 });
+
+describe("publishing targets the class, not the page", () => {
+  // The gate evaluated the class while the action sent only the visible page, so a 27-student
+  // class with 2 verified pupils on page 2 would publish nothing and report success.
+  it("derives publishable ids from the class-wide status map", async () => {
+    const source = await readFile("src/routes/(chat)/people/people-load.ts", "utf8");
+    const block = source.slice(source.indexOf("publishableIds = "), source.indexOf("},", source.indexOf("publishableIds = ")));
+    // Must filter the class id list, never `rows`.
+    expect(block).toContain("classIds.filter");
+    expect(block).not.toContain("rows.filter");
+  });
+
+  it("the handler sends publishableIds, never the visible rows", async () => {
+    const source = await readFile("src/routes/(chat)/people/+page.svelte", "utf8");
+    expect(source).toContain("data.students?.publishableIds");
+    expect(source).not.toMatch(/data\.students\?\.rows\s*\n?\s*\.filter\(\(row\) => row\.scanStatus === "committed"\)/);
+  });
+
+  it("a row's Publish action publishes only that row", async () => {
+    const source = await readFile("src/lib/components/people/students-tab.svelte", "utf8");
+    // Both layouts must use `onpublishone`, not the class-wide handler.
+    const publishes = source.match(/onPublish=\{\(\) => \w+\([^)]*\)\}/g) ?? [];
+    expect(publishes.length).toBe(2);
+    expect(publishes.every((call) => call.includes("onpublishone"))).toBe(true);
+  });
+});
+
+describe("publish outcomes are reported", () => {
+  it("surfaces a failure instead of a silent partial publish", async () => {
+    const source = await readFile("src/routes/(chat)/people/+page.svelte", "utf8");
+    expect(source).toContain("toast.error");
+    expect(source).toContain("toast.success");
+    // The old code wrote a summary into state that nothing rendered.
+    expect(source).not.toContain("publishSummary");
+  });
+});

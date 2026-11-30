@@ -209,11 +209,25 @@
     }
   }
 
-  async function handlePublishAll(): Promise<void> {
+  /**
+   * Publishes the whole class, or one student.
+   *
+   * `Publish All` must send every publishable student in the class, not the visible page: the
+   * roster paginates at 25 while the gate evaluates the class, so a page-scoped send would leave
+   * the rest behind while the button claimed to publish everything. The ids come from the loader,
+   * which derives them from the class-wide status map.
+   */
+  async function handlePublishAll(
+    /**
+     * When given, publish only this student — that is what a row's own `Publish` action means.
+     * Without it the whole class is published, which is what the toolbar button means.
+     */
+    onlyStudentId?: number
+  ): Promise<void> {
     if (selectedExamTypeId === null) return;
-    const studentIds = data.students?.rows
-      .filter((row) => row.scanStatus === "committed")
-      .map((row) => row.id) ?? [];
+    const studentIds = onlyStudentId !== undefined
+      ? [onlyStudentId]
+      : data.students?.publishableIds ?? [];
     if (studentIds.length === 0) return;
 
     publishBusy = true;
@@ -229,9 +243,15 @@
         skipped?: number;
         outcomes?: { studentId: number; status: string; message?: string }[];
       };
-      publishSummary = result.outcomes
-        ? `${result.sent ?? 0} published · ${result.failed ?? 0} failed · ${result.skipped ?? 0} already sent`
-        : null;
+
+      const failed = result.outcomes?.filter((outcome) => outcome.status === "failed") ?? [];
+      const summary = `${result.sent ?? 0} published · ${failed.length} failed · ${result.skipped ?? 0} already sent`;
+      if (failed.length > 0) {
+        // Name the first failure, so a partial publish is not mistaken for a clean one.
+        toast.error(`${summary} — ${failed[0].message ?? "one row failed"}`);
+      } else {
+        toast.success(summary);
+      }
       await invalidateAll();
     } finally {
       publishBusy = false;
@@ -305,7 +325,6 @@
     if (!counts || total === 0) return false;
     return counts.committed + counts.published >= total;
   });
-  let publishSummary = $state<string | null>(null);
 
   const selectedExamTypeId = $derived(data.students?.selectedExamTypeId ?? null);
 </script>
@@ -418,6 +437,7 @@
               onreview={handleReview}
               onviewresult={openResult}
               onpublishall={() => void handlePublishAll()}
+              onpublishone={(row) => void handlePublishAll(row.id)}
               onfilter={handleFilter}
               includeInactive={filters.includeInactive}
               publishing={publishBusy}

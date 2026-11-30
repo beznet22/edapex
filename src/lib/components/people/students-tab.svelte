@@ -38,6 +38,7 @@
     onreview,
     onviewresult,
     onpublishall,
+    onpublishone,
     onfilter,
     includeInactive = false,
     publishing = false,
@@ -69,6 +70,8 @@
     onreview: (row: StudentRosterRow) => void;
     onviewresult: (row: StudentRosterRow) => void;
     onpublishall: () => void;
+    /** Publish a single student — the row's own action, never the whole class. */
+    onpublishone: (row: StudentRosterRow) => void;
     onfilter: (patch: { includeInactive: boolean }) => void;
     /** Mirrors the URL filter so the checkbox reflects what the server actually did. */
     includeInactive?: boolean;
@@ -220,7 +223,7 @@
             onRetry={() => oncapture(entry)}
             onViewMark={() => onreview(entry)}
             onViewResult={() => onviewresult(entry)}
-            onPublish={() => onpublishall()}
+            onPublish={() => onpublishone(entry)}
             onRepublish={() => onreview(entry)}
             onViewError={() => onreview(entry)}
             onEdit={() => openDetail(entry)}
@@ -264,7 +267,7 @@
               onRetry={() => oncapture(entry)}
               onViewMark={() => onreview(entry)}
               onViewResult={() => onviewresult(entry)}
-              onPublish={() => onpublishall()}
+              onPublish={() => onpublishone(entry)}
               onRepublish={() => onreview(entry)}
               onViewError={() => onreview(entry)}
               onEdit={() => openDetail(entry)}

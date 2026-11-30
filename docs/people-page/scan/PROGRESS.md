@@ -148,6 +148,7 @@ Target: 6 documents minimum, 0 silent mis-grades, 2 known errors visibly catchab
 | 6.19 | Inactive students excluded from roster by default, opt-in filter on the students tab | spec §4B | ✅ 2026-11-26 |
 | 6.20 | Action-bar counts are class-wide; `Publish All` gated on every active student committed | spec §4B | ✅ 2026-11-26 |
 | 6.21 | Class highest/lowest average excludes removed students (join on `sm_students.active_status`) | results | ✅ 2026-11-26 |
+| 6.22 | `Publish All` sends class-wide `publishableIds`; row `Publish` sends one student; outcomes toast | spec §4B | ✅ 2026-11-26 |
 | **G4** | **Gate 4 exit criterion** | §6 Gate 4 | ⬜ |
 
 ## Decision log
@@ -157,6 +158,7 @@ Deviations from the spec or plan, with the reason. Nothing here overrides a meas
 | Date | Decision | Why |
 | --- | --- | --- |
 | 2026-11-25 | **No Undo after capture** (spec §2C specified a 3 s Undo/Retake). Confirmation toast instead. | Extraction is dispatched immediately, so by the time Undo is tappable the request is server-side and cannot be safely cancelled. Offering it would be a fake affordance. Owner-approved. |
+| 2026-11-26 | **Publish sends class-wide ids, and each row publishes only itself.** Verified by seeding a committed envelope on student 475, who is *not* on page 1 of a 27-student class: `onPage1=false`, `inPublishableIds=true`. | The gate evaluated the class but the action sent `rows` — the visible page. A 27-student class with verified pupils on page 2 would publish nothing and still report success. Row-level `Publish` also called the same handler, so it published the whole page instead of one student. The dead `publishSummary` state (written, never rendered) is replaced by a toast that names the first failure. |
 | 2026-11-26 | **`Publish All` is gated on the whole class**, not on the page. | Renamed from `Publish All Uploaded` and now disabled until every active student is `committed` or `published`. This is a **disclosure** gate, not a correctness one: class averages read `sm_result_stores`, which `upsertMarksheet` writes at commit, so they are already complete before anyone publishes. Commented as such at the call site rather than claiming it protects the averages. |
 | 2026-11-26 | **Roster hides removed students by default.** Roster filtered `student_records.active_status` but the pill read `sm_students.active_status`; 7 students in dev were record-active but student-removed, so they appeared wearing an "Inactive" badge. | Now filters both columns unless `includeInactive=true`, matching the staff tab. `StudentFilters.includeInactive` was typed `false` and hardcoded in the parser — both corrected. |
 | 2026-11-26 | Action-bar counts became **class-wide**; `activeRosterCount` added. | They were derived from the current page, so `Batch Scan Ungraded (1)` reported one ungraded pupil on the page while reading as one left in the class. Publish gating cannot work off a page, and `CRECHE/B` demonstrates the partial state (24 of 25 published) that must stay closed. |

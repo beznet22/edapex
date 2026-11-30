@@ -257,5 +257,9 @@ export type PeoplePageData = {
      * `scanCounts.committed + published` against this, so a partly-verified class cannot publish.
      */
     activeRosterCount?: number;
+    /**
+     * Class-wide ids that are ready to publish. `Publish All` sends these, not the visible page.
+     */
+    publishableIds?: number[];
   };
 };

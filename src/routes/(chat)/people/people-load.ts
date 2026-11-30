@@ -107,6 +107,7 @@ export async function loadPeoplePage(input: {
 
     let scanCounts: ScanStatusCounts | null = null;
     let activeRosterCount = 0;
+    let publishableIds: number[] = [];
 
     if (selected !== null && academicId !== null) {
       const studentRepo = provider.getRepo(StudentRepository);
@@ -161,6 +162,12 @@ export async function loadPeoplePage(input: {
         });
         scanCounts = countScanStatuses(classStatuses);
         activeRosterCount = classIds.length;
+        /**
+         * The ids `Publish All` should send. Derived from the class-wide status map, not from
+         * `rows`, because the roster is paginated — publishing only the visible page would leave
+         * the rest of the class behind while the button claimed to publish everything.
+         */
+        publishableIds = classIds.filter((id) => classStatuses.get(id) === "committed");
       }
     }
 
@@ -174,6 +181,7 @@ export async function loadPeoplePage(input: {
       selectedExamTypeId,
       scanCounts,
       activeRosterCount,
+      publishableIds,
     };
   }
 
