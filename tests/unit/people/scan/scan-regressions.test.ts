@@ -459,3 +459,51 @@ describe("camera status has a single slot", () => {
     );
   });
 });
+
+describe("camera reports the capture pipeline as it happens", () => {
+  it("sets each phase before the await it describes", async () => {
+    const source = await readFile(
+      "src/routes/(chat)/people/scan/[studentId]/+page.svelte",
+      "utf8"
+    );
+
+    // The bug: `Extracting…` was set *after* the capture request, so the slowest step (upload)
+    // showed nothing and the pill kept showing framing advice past the shutter.
+    const uploading = source.indexOf('phase = "uploading"');
+    const captureFetch = source.indexOf('fetch("/api/people/marks/capture"');
+    const extracting = source.indexOf('phase = "extracting"');
+    const extractFetch = source.indexOf('fetch("/api/people/marks/extract"');
+
+    expect(uploading).toBeGreaterThan(-1);
+    expect(uploading).toBeLessThan(captureFetch);
+    expect(extracting).toBeGreaterThan(-1);
+    expect(extracting).toBeLessThan(extractFetch);
+  });
+
+  it("has no leftover status string state", async () => {
+    const source = await readFile(
+      "src/routes/(chat)/people/scan/[studentId]/+page.svelte",
+      "utf8"
+    );
+    expect(source).not.toContain("statusLine");
+  });
+
+  it("shows the phase instead of the framing hint once busy", async () => {
+    const source = await readFile(
+      "src/lib/components/people/scan/scan-viewfinder.svelte",
+      "utf8"
+    );
+    const derived = source.slice(source.indexOf("const statusText"));
+    // phaseLabel must be consulted before hint, or stale advice survives the capture.
+    expect(derived.indexOf("phaseLabel")).toBeLessThan(derived.indexOf("return hint"));
+  });
+
+  it("blocks a second capture while the pipeline runs", async () => {
+    const source = await readFile(
+      "src/lib/components/people/scan/scan-viewfinder.svelte",
+      "utf8"
+    );
+    expect(source).toContain("disabled={busy}");
+    expect(source).toContain("const busy = $derived(phase !== \"idle\" || capturing)");
+  });
+});

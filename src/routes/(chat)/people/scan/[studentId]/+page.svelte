@@ -43,7 +43,16 @@
   let capturing = $state(false);
   let countdown = $state<number | null>(null);
   let errorMessage = $state<string | null>(null);
-  let statusLine = $state<string | null>(null);
+  /**
+   * The capture pipeline, one visible phase at a time. Set *before* each await, not after, so the
+   * pill reflects the slow step instead of lagging behind it — the upload was previously silent
+   * and the pill still showed framing advice after the shutter had fired.
+   *
+   * `preparing` covers crop + compress together: both are client-side and finish in under ~400 ms,
+   * so showing them separately would flicker faster than it can be read.
+   */
+  type ScanPhase = "idle" | "preparing" | "uploading" | "extracting" | "offline";
+  let phase = $state<ScanPhase>("idle");
   let guide = $state<HTMLElement | null>(null);
   /**
    * After a capture the teacher lands in the review grid for THAT student, on top of the camera.
@@ -189,6 +198,7 @@
     // Compress *before* enqueueing: a raw 12 MP frame is 1–2 MB and would blow the 5 MB IndexedDB
     // budget after a handful of pages, whereas the 1600 px JPEG is ~220 KB.
     if (typeof navigator !== "undefined" && !navigator.onLine) {
+      phase = "preparing";
       const compressedOffline = await compressScan(file);
       await enqueueCapture({
         captureId: createQueuedCaptureId(),
@@ -201,10 +211,11 @@
         createdAt: Date.now(),
       });
       toast.info(`Saved ${student.fullName} offline — it will sync when you are back online`);
-      statusLine = "Queued offline";
+      phase = "offline";
       return;
     }
 
+    phase = "preparing";
     const compressed = await compressScan(file);
     const form = new FormData();
     form.set("file", compressed.file);
@@ -214,6 +225,7 @@
     form.set("sectionId", String(data.student.sectionId ?? 0));
     form.set("source", "camera");
 
+    phase = "uploading";
     const captureResponse = await fetch("/api/people/marks/capture", {
       method: "POST",
       body: form,
@@ -224,7 +236,7 @@
     }
     const { captureId } = (await captureResponse.json()) as { captureId: string };
 
-    statusLine = "Extracting…";
+    phase = "extracting";
     const extractResponse = await fetch("/api/people/marks/extract", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -238,7 +250,9 @@
     if (!extractResponse.ok || extracted.status === "failed") {
       throw new Error(extracted.failure?.message ?? "Extraction failed");
     }
-    statusLine = "Draft ready";
+    // No "ready" phase: the review sheet covers the camera within a frame, so a success state
+    // would never be legible. Reset only once the sheet is up.
+    phase = "idle";
     await openReview(targetStudentId);
   }
 
@@ -393,6 +407,7 @@
     capturing = true;
     errorMessage = null;
     countdown = null;
+    phase = "idle";
 
     try {
       /**
@@ -430,6 +445,7 @@
       errorMessage = cause instanceof Error ? cause.message : "Capture failed";
     } finally {
       capturing = false;
+      phase = "idle";
     }
   }
 
@@ -440,12 +456,14 @@
     if (!file) return;
     capturing = true;
     errorMessage = null;
+    phase = "idle";
     try {
       await uploadAndExtract(file);
     } catch (cause) {
       errorMessage = cause instanceof Error ? cause.message : "Upload failed";
     } finally {
       capturing = false;
+      phase = "idle";
     }
   }
 
@@ -469,8 +487,9 @@
   {capturing}
   {countdown}
   quality={quality?.verdict ?? "unknown"}
-  hint={statusLine ?? quality?.message ?? ""}
+  hint={quality?.message ?? ""}
   errorMessage={errorMessage ?? ""}
+  {phase}
   {studentLine}
   hasPrev={activeIndex > 0}
   hasNext={activeIndex < roster.length - 1}

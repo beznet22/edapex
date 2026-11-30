@@ -5,6 +5,7 @@
   import Zap from "@lucide/svelte/icons/zap";
   import ZapOff from "@lucide/svelte/icons/zap-off";
   import ImageUp from "@lucide/svelte/icons/image-up";
+  import { Spinner } from "$lib/components/ui/spinner";
   import type { QualityVerdict } from "$lib/people/scan/capture-quality";
 
   /**
@@ -35,6 +36,7 @@
     quality = "unknown",
     hint = "",
     errorMessage = "",
+    phase = "idle",
     capturing = false,
     countdown = null,
     studentLine = "",
@@ -55,9 +57,12 @@
     auto?: boolean;
     onToggleAuto?: () => void;
     quality?: QualityVerdict;
+    /** Live framing advice, shown only while idle. Never outlives the capture it advises on. */
     hint?: string;
     /** Shown in the single status slot; replaces the parent's separate fixed overlay. */
     errorMessage?: string;
+    /** Capture pipeline phase; drives the same pill the hint uses. */
+    phase?: "idle" | "preparing" | "uploading" | "extracting" | "offline";
     capturing?: boolean;
     countdown?: number | null;
     studentLine?: string;
@@ -79,12 +84,35 @@
   });
 
   /**
-   * One line of status, in priority order. An error wins and is styled as an error, so a failure
-   * is never silently replaced by a quality hint.
+   * One line of status, in priority order:
+   *
+   *   error > countdown > pipeline phase > framing hint
+   *
+   * The phase replaces the hint the moment the shutter fires, so a teacher never reads "move
+   * closer" while the page is already uploading — that stale advice was the thing that made the
+   * pill feel like clutter.
    */
+  const phaseLabel = $derived.by(() => {
+    switch (phase) {
+      case "preparing":
+        return "Preparing…";
+      case "uploading":
+        return "Uploading…";
+      case "extracting":
+        return "Extracting marks…";
+      case "offline":
+        return "Saved offline";
+      default:
+        return null;
+    }
+  });
+
+  const busy = $derived(phase !== "idle" || capturing);
+
   const statusText = $derived.by(() => {
     if (errorMessage) return errorMessage;
     if (countdown !== null) return `Hold steady… ${countdown}`;
+    if (phaseLabel) return phaseLabel;
     if (capturing) return "Saving capture…";
     return hint;
   });
@@ -219,7 +247,8 @@
       variant="ghost"
       size="icon"
       aria-label="Import from gallery"
-      class="size-12 rounded-full border border-white/40 text-white hover:bg-white/15 hover:text-white"
+      disabled={busy}
+      class="size-12 rounded-full border border-white/40 text-white hover:bg-white/15 hover:text-white disabled:opacity-40"
       onclick={ongallery}
     >
       <ImageUp class="size-5" />
@@ -232,10 +261,15 @@
           aria-live="polite"
         ></span>
       {/if}
+      {#if busy}
+        <span class="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <Spinner class="size-6 text-foreground" />
+        </span>
+      {/if}
       <Button
         size="icon"
         aria-label="Capture page"
-        disabled={capturing}
+        disabled={busy}
         class="size-[4.5rem] rounded-full border-4 border-white bg-white/25 hover:bg-white/35 disabled:opacity-60"
         onclick={onshutter}
       >
