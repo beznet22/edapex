@@ -107,6 +107,7 @@ export const POST: RequestHandler = async ({ request, url, locals }) =>
           school: facts.school,
           student: facts.student,
           category: facts.category,
+          attendance: facts.attendance,
           assignedSubjects: facts.assignedSubjects,
           examTitles: facts.examTitles,
         });

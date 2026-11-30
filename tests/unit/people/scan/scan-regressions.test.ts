@@ -331,3 +331,53 @@ describe("published rows are read-only in the grid", () => {
     expect(source).toContain("!readOnly");
   });
 });
+
+describe("review grid shows the whole report, not just the marks table", () => {
+  // Attendance and ratings are printed on the page and persisted by `upsertMarksheet`, but the
+  // grid rendered neither — a teacher could confirm a sheet having never seen the figures that go
+  // to the parent.
+  it("renders attendance and ratings sections", async () => {
+    const source = await readFile(
+      "src/lib/components/people/scan/marks-review-sheet.svelte",
+      "utf8"
+    );
+    expect(source).toContain("days-opened");
+    expect(source).toContain("days-present");
+    expect(source).toContain("days-absent");
+    expect(source).toContain("Character ratings");
+    expect(source).toContain("updateRating");
+  });
+
+  it("keeps rating inputs on the 1-5 scale so commit validation cannot fail", async () => {
+    const source = await readFile(
+      "src/lib/components/people/scan/marks-review-sheet.svelte",
+      "utf8"
+    );
+    expect(source).toContain("parsed >= 1 && parsed <= 5");
+  });
+});
+
+describe("mapRatings maps printed prose to database keys", () => {
+  // It previously looked the trait name up in `AttributeRemark`, which holds the scale labels
+  // ("Poor".."Excellent"), so nothing ever matched and all ratings were dropped.
+  it("emits snake_case keys, not scale labels", async () => {
+    const { mapRatings } = await import("$lib/server/people/scan/scan-mapper");
+    const ratings = mapRatings({
+      ratings: [{ attribute: "Self-control and interaction", rate: 4 }],
+    } as never);
+    expect(ratings).toEqual([
+      { attribute: "self_control_and_interaction", rate: 4, remark: "Very Good", color: null },
+    ]);
+  });
+});
+
+describe("attendance is never invented", () => {
+  // `upsertAttendance` writes unconditionally, so `?? 0` on a page with no attendance box would
+  // wipe a figure the school already recorded.
+  it("falls back to stored attendance instead of zero", async () => {
+    const source = await readFile("src/lib/server/people/scan/scan-mapper.ts", "utf8");
+    expect(source).toContain("facts.attendance?.daysOpened ?? 0");
+    expect(source).toContain("facts.attendance?.daysPresent ?? 0");
+    expect(source).toContain("facts.attendance?.daysAbsent ?? 0");
+  });
+});

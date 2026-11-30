@@ -340,11 +340,53 @@ describe("mapRatings", () => {
     );
   });
 
-  it("maps a filled trait to its scale label and keeps the 1-5 value", () => {
-    const ratings = mapRatings(extraction({ ratings: [{ attribute: "Excellent", rate: 5 }] }));
+  // The paper prints prose names; the database stores snake_case keys and the scale label goes in
+  // `remark`. The previous implementation looked the trait name up in `AttributeRemark` (which
+  // holds "Poor".."Excellent"), so it matched nothing and every rating was silently dropped.
+  it("maps a printed trait name to its database key", () => {
+    const ratings = mapRatings(extraction({ ratings: [{ attribute: "Neatness", rate: 5 }] }));
     expect(ratings).toEqual([
-      { attribute: "Excellent", rate: 5, remark: "Excellent", color: null },
+      { attribute: "neatness", rate: 5, remark: "Excellent", color: null },
     ]);
+  });
+
+  it("accepts the printed capitalisation and punctuation variants", () => {
+    for (const label of [
+      "Self-control and interaction",
+      "Self Control & Interaction",
+      "self control and interaction",
+    ]) {
+      expect(mapRatings(extraction({ ratings: [{ attribute: label, rate: 4 }] }))).toEqual([
+        { attribute: "self_control_and_interaction", rate: 4, remark: "Very Good", color: null },
+      ]);
+    }
+  });
+
+  it("keeps all six printed traits", () => {
+    const ratings = mapRatings(
+      extraction({
+        ratings: [
+          { attribute: "Adherent and independent", rate: 3 },
+          { attribute: "Flexibility and creativity", rate: 3 },
+          { attribute: "Meticulous", rate: 3 },
+          { attribute: "Neatness", rate: 5 },
+          { attribute: "Self-control and interaction", rate: 3 },
+          { attribute: "Overall progress", rate: 5 },
+        ],
+      })
+    );
+    expect(ratings.map((r) => r.attribute)).toEqual([
+      "adherent_and_independent",
+      "flexibility_and_creativity",
+      "meticulous",
+      "neatness",
+      "self_control_and_interaction",
+      "overall_progress",
+    ]);
+  });
+
+  it("drops a blank trait rather than inventing one", () => {
+    expect(mapRatings(extraction({ ratings: [{ attribute: "Neatness", rate: null }] }))).toEqual([]);
   });
 
   it("drops a trait that is not on the scale", () => {

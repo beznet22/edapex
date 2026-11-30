@@ -4,6 +4,7 @@
   import ScanStatusBadge from "./scan-status-badge.svelte";
   import { Badge } from "$lib/components/ui/badge";
   import { Button } from "$lib/components/ui/button";
+  import { Input } from "$lib/components/ui/input";
   import { Textarea } from "$lib/components/ui/textarea";
   import { Label } from "$lib/components/ui/label";
   import { Alert, AlertDescription } from "$lib/components/ui/alert";
@@ -76,6 +77,41 @@
 
   const category = $derived(draft?.student.category ?? "LOWERBASIC");
   const isDaycare = $derived(category === "DAYCARE");
+  /**
+   * Attendance is printed on the page and stored on the report, but was missing from the grid —
+   * a teacher could save a sheet having never seen the figures that go to the parent. Editable
+   * because a tesseract/LLM read of a faint attendance box is exactly the kind of value a human
+   * should confirm.
+   */
+  const attendance = $derived({
+    daysOpened: draft?.student.daysOpened ?? 0,
+    daysPresent: draft?.student.daysPresent ?? 0,
+    daysAbsent: draft?.student.daysAbsent ?? 0,
+  });
+  const ratings = $derived(draft?.ratings ?? []);
+  /** Trait key -> human label, e.g. `neatness` -> "Neatness". */
+  const traitLabel = (attribute: string): string =>
+    attribute
+      .split("_")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+
+  function updateAttendance(field: "daysOpened" | "daysPresent" | "daysAbsent", raw: string): void {
+    if (!draft) return;
+    const parsed = Number.parseInt(raw, 10);
+    draft.student[field] = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+    draft = draft;
+  }
+
+  function updateRating(index: number, raw: string): void {
+    if (!draft) return;
+    const rating = draft.ratings[index];
+    if (!rating) return;
+    const parsed = Number.parseInt(raw, 10);
+    // The scale is 1-5; anything else would fail `studentRatingsSchema` on commit.
+    rating.rate = Number.isFinite(parsed) && parsed >= 1 && parsed <= 5 ? parsed : null;
+    draft = draft;
+  }
   const maxima = $derived(EXAM_MARK_MAXIMUMS[category] ?? {});
   const titles = $derived(draft?.records[0]?.titles ?? []);
 
@@ -262,6 +298,80 @@
           alt="Captured log book page"
           class="max-h-72 w-full rounded-xl border border-border object-contain"
         />
+      {/if}
+
+      <section class="grid gap-2">
+        <h4 class="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+          Attendance
+        </h4>
+        <div class="grid grid-cols-3 gap-2">
+          <div class="grid gap-1.5">
+            <Label for="days-opened" class="text-xs">Opened</Label>
+            <Input
+              id="days-opened"
+              type="text"
+              inputmode="numeric"
+              pattern="[0-9]*"
+              value={String(attendance.daysOpened)}
+              disabled={readOnly}
+              oninput={(event) => updateAttendance("daysOpened", event.currentTarget.value)}
+            />
+          </div>
+          <div class="grid gap-1.5">
+            <Label for="days-present" class="text-xs">Present</Label>
+            <Input
+              id="days-present"
+              type="text"
+              inputmode="numeric"
+              pattern="[0-9]*"
+              value={String(attendance.daysPresent)}
+              disabled={readOnly}
+              oninput={(event) => updateAttendance("daysPresent", event.currentTarget.value)}
+            />
+          </div>
+          <div class="grid gap-1.5">
+            <Label for="days-absent" class="text-xs">Absent</Label>
+            <Input
+              id="days-absent"
+              type="text"
+              inputmode="numeric"
+              pattern="[0-9]*"
+              value={String(attendance.daysAbsent)}
+              disabled={readOnly}
+              oninput={(event) => updateAttendance("daysAbsent", event.currentTarget.value)}
+            />
+          </div>
+        </div>
+      </section>
+
+      {#if ratings.length > 0}
+        <section class="grid gap-2">
+          <h4 class="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+            Character ratings
+          </h4>
+          <div class="grid gap-1.5">
+            {#each ratings as rating, index (rating.attribute)}
+              <div class="flex items-center justify-between gap-3">
+                <Label for={`rating-${index}`} class="text-xs">
+                  {traitLabel(rating.attribute ?? "")}
+                </Label>
+                <div class="flex items-center gap-2">
+                  <Input
+                    id={`rating-${index}`}
+                    type="text"
+                    inputmode="numeric"
+                    pattern="[1-5]"
+                    class="w-14 text-center"
+                    value={rating.rate === null ? "" : String(rating.rate)}
+                    disabled={readOnly}
+                    oninput={(event) => updateRating(index, event.currentTarget.value)}
+                  />
+                  <span class="w-20 text-xs text-muted-foreground">{rating.remark ?? "—"}</span>
+                </div>
+              </div>
+            {/each}
+          </div>
+        </section>
       {/if}
 
       {#if isDaycare}

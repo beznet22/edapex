@@ -34,6 +34,12 @@ export const gradeFor = (score: number, category: Category): { grade: string; co
 export interface ComposeInput {
   extraction: ScanExtraction;
   category: Category;
+  /**
+   * Already-stored attendance for this student and term. Preferring it over `0` when the page
+   * prints no attendance box matters because `upsertAttendance` writes unconditionally — inventing
+   * zeros there would wipe a real figure the school already recorded.
+   */
+  attendance?: { daysOpened: number; daysPresent: number; daysAbsent: number };
   assignedSubjects: ScannerSubject[];
   studentId: number;
   examTypeId: number;
@@ -211,32 +217,80 @@ export function composeRecords(input: ComposeInput): ComposeOutput {
 }
 
 /**
- * Only maps ratings the page actually carries. Sending a full five-trait array would invent
- * data; sending `[]` renders no rating block, which is the honest representation.
+ * Canonical trait keys, in report order. The paper prints prose names
+ * ("Adherent and independent"), the database stores these snake_case keys, and
+ * `studentRatingsSchema` accepts only these keys — so the mapping has to go through this table.
+ */
+const TRAIT_KEYS = [
+  "adherent_and_independent",
+  "flexibility_and_creativity",
+  "meticulous",
+  "neatness",
+  "self_control_and_interaction",
+  "overall_progress",
+] as const;
+
+type TraitKey = (typeof TRAIT_KEYS)[number];
+
+/**
+ * Paper label → database key. Matching is loose because a photographed page renders the same
+ * trait as "Self-control and interaction", "Self Control & Interaction" or "self control and
+ * interaction" depending on the print run and the model's transcription.
+ */
+const normaliseTrait = (value: string): string =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z]+/g, " ")
+    .trim();
+
+const TRAIT_BY_NORMALISED = new Map<string, TraitKey>(
+  TRAIT_KEYS.map((key) => [normaliseTrait(key), key])
+);
+
+/** Aliases the printer uses that do not collapse onto the key by normalisation alone. */
+const TRAIT_ALIASES: Record<string, TraitKey> = {
+  "self control interaction": "self_control_and_interaction",
+  "self control and interaction": "self_control_and_interaction",
+  "adherent independent": "adherent_and_independent",
+  "adherent and independent": "adherent_and_independent",
+  "flexibility creativity": "flexibility_and_creativity",
+  "flexibility and creativity": "flexibility_and_creativity",
+  "overall progress": "overall_progress",
+};
+
+/**
+ * Maps the page's rating box to the `Rating` array the database expects.
  *
- * `rate` must stay 1–5: it is both the score and the key into `AttributeRemark`.
+ * Two things were wrong before: the lookup compared the paper's trait name against
+ * `AttributeRemark`, which holds *scale* labels ("Poor"…"Excellent"), so it never matched and
+ * every rating was silently dropped; and the emitted `attribute` was the label rather than the
+ * key, which `studentRatingsSchema` rejects.
+ *
+ * Only traits the page actually carries are emitted. Sending all six would invent data for a
+ * report that prints none, and `upsertStudentRatings` would then overwrite real values.
  */
 export function mapRatings(extraction: ScanExtraction): Rating {
-  const filled = extraction.ratings.filter(
-    (rating): rating is { attribute: string; rate: number } => rating.rate !== null
-  );
-  if (filled.length === 0) return [];
+  const ratings: Rating = [];
 
-  const entries: Rating = [];
-  for (const rating of filled) {
-    const scale = Object.entries(AttributeRemark).find(
-      ([, label]) => label.toUpperCase() === rating.attribute.trim().toUpperCase()
-    );
-    if (!scale) continue;
-    const [value, label] = scale;
-    entries.push({
-      attribute: label,
-      rate: Number(value),
-      remark: AttributeRemark[value as unknown as AttributeEnum] ?? null,
+  for (const rating of extraction.ratings) {
+    if (rating.rate === null) continue;
+
+    // `rate` is both the score and the key into `AttributeRemark`.
+    if (!Number.isInteger(rating.rate) || rating.rate < 1 || rating.rate > 5) continue;
+
+    const normalised = normaliseTrait(rating.attribute);
+    const key = TRAIT_BY_NORMALISED.get(normalised) ?? TRAIT_ALIASES[normalised];
+    if (!key) continue;
+
+    ratings.push({
+      attribute: key,
+      rate: rating.rate,
+      remark: AttributeRemark[rating.rate as unknown as AttributeEnum] ?? null,
       color: null,
     });
   }
-  return entries;
+
+  return ratings;
 }
 
 export interface MapperDbFacts {
@@ -246,6 +300,12 @@ export interface MapperDbFacts {
     "category" | "daysOpened" | "daysPresent" | "daysAbsent"
   >;
   category: Category;
+  /**
+   * Already-stored attendance for this student and term. Preferring it over `0` when the page
+   * prints no attendance box matters because `upsertAttendance` writes unconditionally — inventing
+   * zeros there would wipe a real figure the school already recorded.
+   */
+  attendance?: { daysOpened: number; daysPresent: number; daysAbsent: number };
   assignedSubjects: ScannerSubject[];
   examTitles?: string[] | null;
 }
@@ -281,9 +341,9 @@ export function buildMarksheet(
     student: {
       ...facts.student,
       category: facts.category,
-      daysOpened: extraction.daysOpened ?? 0,
-      daysPresent: extraction.daysPresent ?? 0,
-      daysAbsent: extraction.daysAbsent ?? 0,
+      daysOpened: extraction.daysOpened ?? facts.attendance?.daysOpened ?? 0,
+      daysPresent: extraction.daysPresent ?? facts.attendance?.daysPresent ?? 0,
+      daysAbsent: extraction.daysAbsent ?? facts.attendance?.daysAbsent ?? 0,
     },
     subjects: composed.subjects,
     records: composed.records,

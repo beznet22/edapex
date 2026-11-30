@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { getDatabase } from "$lib/server/db";
+import { classAttendances } from "$lib/server/db/sms-schema";
 import {
   smAcademicYears,
   smAssignSubjects,
@@ -29,6 +30,8 @@ export interface ScanFacts {
   classId: number;
   sectionId: number;
   examTitles: string[] | null;
+  /** Stored attendance for this term, used when the page prints none. */
+  attendance: { daysOpened: number; daysPresent: number; daysAbsent: number };
   assignedSubjects: ScannerSubject[];
   school: Marksheet["school"];
   /** Category and attendance are added by the mapper, which owns those fields. */
@@ -165,6 +168,21 @@ export async function loadScanFacts(input: {
     .where(eq(smSchools.id, input.schoolId))
     .limit(1);
 
+  const [attendanceRow] = await db
+    .select({
+      daysOpened: classAttendances.daysOpened,
+      daysPresent: classAttendances.daysPresent,
+      daysAbsent: classAttendances.daysAbsent,
+    })
+    .from(classAttendances)
+    .where(
+      and(
+        eq(classAttendances.studentId, input.studentId),
+        eq(classAttendances.examTypeId, input.examTypeId)
+      )
+    )
+    .limit(1);
+
   const reportSettings = await new SettingsService(input.schoolId).getReportSettings();
   const examTitles = uniqueTitles(examTitleRows.map((row) => row.examTitle));
 
@@ -173,6 +191,11 @@ export async function loadScanFacts(input: {
     classId: studentRow.classId,
     sectionId: studentRow.sectionId,
     examTitles: examTitles.length > 0 ? examTitles : null,
+    attendance: {
+      daysOpened: attendanceRow?.daysOpened ?? 0,
+      daysPresent: attendanceRow?.daysPresent ?? 0,
+      daysAbsent: attendanceRow?.daysAbsent ?? 0,
+    },
     assignedSubjects: subjectRows.map((row) => ({
       subjectId: row.subjectId,
       subjectCode: row.subjectCode,
