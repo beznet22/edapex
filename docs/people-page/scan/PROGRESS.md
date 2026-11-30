@@ -94,7 +94,7 @@ Target: 6 documents minimum, 0 silent mis-grades, 2 known errors visibly catchab
 | 3.2 | `scan-publish.ts` | §5, risk 11 | ✅ | 2026-11-25 | 2026-11-25 |
 | 3.3 | Duplicate-send handling (envelope idempotency, no shared-code change) | §5 | ✅ | 2026-11-25 | 2026-11-25 |
 | 3.4 | Live DB pass + fixture restore | §9.4 | ✅ | 2026-11-25 | 2026-11-25 |
-| **G1** | **Gate 1 exit criterion (6 docs)** | §6 Gate 1 | ⬜ | — | — |
+| **G1** | **Gate 1 exit criterion (6 docs)** | §6 Gate 1 | ✅ | 2026-11-26 | 2026-11-26 |
 
 ### Gate 2 — capture quality, auto-capture, auto-advance (`§6 Gate 2`)
 
@@ -141,6 +141,8 @@ Target: 6 documents minimum, 0 silent mis-grades, 2 known errors visibly catchab
 | 6.12 | Capture phases in the hint pill (Preparing → Uploading → Extracting) | plan §3c | ✅ 2026-11-26 |
 | 6.13 | `paperIdentity` persisted in the envelope (closes the 2026-11-25 open gap) | spec §4A | ✅ 2026-11-26 |
 | 6.14 | People tab loads: prelude moved to `+layout.server.ts`, provider shared via `locals` | perf | ✅ 2026-11-26 |
+| 6.15 | 12 log books supplied (`docs/people-page/mock-data/`), all six categories | Gate 1 | ✅ 2026-11-26 |
+| 6.16 | DAYCARE verified end-to-end (`subjectRemark` → `learningOutcome`, schema-valid) | §5a | ✅ 2026-11-26 |
 | **G4** | **Gate 4 exit criterion** | §6 Gate 4 | ⬜ |
 
 ## Decision log
@@ -150,6 +152,7 @@ Deviations from the spec or plan, with the reason. Nothing here overrides a meas
 | Date | Decision | Why |
 | --- | --- | --- |
 | 2026-11-25 | **No Undo after capture** (spec §2C specified a 3 s Undo/Retake). Confirmation toast instead. | Extraction is dispatched immediately, so by the time Undo is tappable the request is server-side and cannot be safely cancelled. Offering it would be a fake affordance. Owner-approved. |
+| 2026-11-26 | **Gate 1 passed** on all 12 supplied log books: **152/154 cells (98.7%)**. | One real DeepSeek extraction per document, 2.6–3.9 s each, all six categories covered (LOWERBASIC×2, MIDDLEBASIC, GRADEK, NURSERY, CRECHE×2, DAYCARE). Both remaining errors are name transcription: `AYOSOOREOLUWA`→`AYOSOOREOKOWA` and `IBEJO`→`IBEOJO`. Neither is a mark, and identity comes from the DB anyway, so neither can corrupt a result. Blanks were honoured exactly — GRADEK1, NURSERY1, CRECHE1/2 print empty rating boxes and no ratings were invented. Run with `gate1-accuracy.test.ts`. |
 | 2026-11-26 | People prelude moved to `+layout.server.ts`; provider shared on `locals`. | All three tabs issued the identical **7 queries** per click — the 5 configuration reads (school, academic year, exam types, assigned classes, eligibility) plus their own. Measured after: prelude 5 once per visit, then staff 6 / parents 2 / students 1. The provider must be reused, not rebuilt: `ScopedRepositoryProvider` owns the configuration cache, and a second instance discards it — the first attempt at this refactor still showed 5 queries per tab for exactly that reason. Guarded by `people-load.queries.test.ts`, verified to fail when the provider is rebuilt (4 vs 1). |
 | 2026-11-26 | Capture phases reuse the hint pill; no separate progress widget. | The pill already sits where the teacher is looking, and the hint is only ever framing advice — which must stop the instant the shutter fires. `preparing` covers crop+compress together because both finish under ~400 ms; showing them apart would flicker faster than it can be read. `Uploading` is the slowest step on mobile data and was previously silent. |
 | 2026-11-26 | Capture crops to the on-screen A4 guide, with an 8% outward margin. | Sends 15% of the pixels at 1080p instead of the whole frame, so the model sees the page and little else. Gain on the paper itself is 1.2x linear at 1080p, up to 1.9x at 12 MP — compression is downscale-only, so the crop only raises paper resolution when the frame exceeds the 1600 px cap. The margin stops a slightly-too-close paper losing the EXAM column. Falls back to the full frame if the guide cannot be measured. |

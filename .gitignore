@@ -12,6 +12,7 @@ node_modules
 /bin/lib
 /temp
 /cache
+docs/people-page/mock-data
 
 # Temp screenshots / drag-drop artefacts (not part of the codebase)
 /image.png
