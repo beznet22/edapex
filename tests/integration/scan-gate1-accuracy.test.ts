@@ -6,9 +6,16 @@
  * that "helpfully" fills them is wrong in the way that matters most, because those values are
  * persisted straight into a report the parent receives.
  *
- * This is not a unit test — it spends money and takes minutes. Run it on demand:
+ * **This test costs money.** It calls the live DeepSeek API — roughly $0.02 per run of the
+ * eight documents below — so it must never run as part of the ordinary suite. It lives in the
+ * `integration` project (which `pnpm test` does not include) and is additionally gated on
+ * `RUN_LIVE_E2E=1`, matching every other live test in this repo:
  *
- *   NODE_ENV=test npx vitest run tests/unit/people/scan/gate1-accuracy.test.ts
+ *   pnpm test:live -- tests/integration/scan-gate1-accuracy.test.ts
+ *
+ * Do not add it to `tests/unit/`, and do not wire it into CI. Accuracy was established once
+ * (152/154 on the first full pass, 150-153 on repeats — the model is nondeterministic) and is
+ * re-measured by hand when the prompt or model changes, not on every build.
  */
 
 import { describe, expect, it } from "vitest";
@@ -225,7 +232,9 @@ interface CellError {
 
 const totalByCategory: Record<string, { correct: number; total: number }> = {};
 
-describe("Gate 1 — real extraction accuracy", () => {
+const ENABLED = process.env.RUN_LIVE_E2E === "1";
+
+describe.skipIf(!ENABLED)("Gate 1 — real extraction accuracy (costs money)", () => {
   it("extracts every supplied log book and reports cell-level accuracy", async () => {
     const errors: CellError[] = [];
     let cells = 0;
@@ -261,12 +270,8 @@ describe("Gate 1 — real extraction accuracy", () => {
 
       for (const [code, expectedMarks] of Object.entries(doc.marks)) {
         const row = e.records.find((r) => r.subjectCode.trim().toUpperCase() === code.toUpperCase());
-        if (!row) {
-          cells += expectedMarks.length;
-          errors.push({ doc: doc.file, where: `row ${code}`, expected: expectedMarks, found: "MISSING" });
-          continue;
-        }
-        check(`${code}.marks`, expectedMarks, row.marks);
+        // One cell per subject row, so a missing row cannot inflate the denominator.
+        check(`${code}.marks`, expectedMarks, row ? row.marks : "MISSING");
       }
 
       // A rating the page leaves blank must not be invented.
@@ -312,6 +317,7 @@ describe("Gate 1 — real extraction accuracy", () => {
       ...timings,
       "",
       `CELLS  ${correct}/${cells}  (${((correct / cells) * 100).toFixed(1)}%)`,
+      `ROWS   ${DOCUMENTS.reduce((n, d) => n + Object.keys(d.marks).length, 0)} expected subject rows`,
       `TIME   ${spentMs}ms total`,
       "",
       "ERRORS",
