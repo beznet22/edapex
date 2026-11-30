@@ -28,20 +28,37 @@ const PRECEDENCE: ScanStatusKey[] = [
 /**
  * Single source of truth for a row's scan state.
  *
- * Precedence is fixed and order-sensitive: a stale `failed` must beat an older `draft`, and a
- * `draft` must beat `committed` only when it is genuinely newer. Because the envelope carries a
- * single `status`, precedence only matters between the envelope and the DB facts — which is why
- * `published` falls back to a timeline row and `committed` to `sm_result_stores` rows.
+ * Two records can describe the same row, and they answer different questions:
+ *
+ * - The **envelope** is the present tense: where this scan is right now (queued, draft, committed).
+ * - A **publish timeline** is a fact about the past: this student's result was sent once.
+ *
+ * Both can be true at the same time — a pupil published in July and re-scanned in November has a
+ * timeline *and* a fresh draft. The envelope therefore wins whenever it exists, and the timeline
+ * is consulted only for rows the scanner never touched, where it is the sole record of publishing.
+ *
+ * Checking the timeline first inverted that: its query matches any `exam-<term>-%` row regardless
+ * of date, so once a student had ever been published every later state was masked as `published`.
+ * A new capture would show "Published" with no `Review & Save`, `Scan Next` would skip the row,
+ * and the Publish All gate would count a stale timeline as verified.
+ *
+ * The one exception below is deliberate: a `committed` envelope plus a publish timeline is
+ * `published`, because `markScanPublished` writes `published` to the envelope *after* the send, so
+ * seeing `committed` there means the send landed but the envelope write did not.
  */
 export function resolveScanStatus(sources: ScanStatusSources): ScanUiStatus {
   const { envelope, hasResultRows, hasPublishedTimeline } = sources;
   const now = sources.now ?? new Date();
 
-  if (hasPublishedTimeline) return "published";
-  if (!envelope) return hasResultRows ? "committed" : "not_uploaded";
+  // No envelope: the timeline is the only surviving record of a publish.
+  if (!envelope) {
+    if (hasPublishedTimeline) return "published";
+    return hasResultRows ? "committed" : "not_uploaded";
+  }
 
   if (envelope.status === "queued" && isStaleQueued(envelope, { now })) return "failed";
   if (PRECEDENCE.includes(envelope.status)) {
+    // Send succeeded, envelope write lost — publish is still the truthful state.
     if (envelope.status === "committed" && hasPublishedTimeline) return "published";
     return envelope.status;
   }
@@ -184,6 +201,10 @@ export const canReExtract = (status: ScanUiStatus): boolean => !isVerified(statu
  * `capture` replaces the current draft, which is what `Re-scan` means. It must not replace a
  * verified row either — that would drop a committed marksheet back to `queued` and discard the
  * teacher's edits. Editing a published row is the separate `Edit & Re-publish` flow.
+ *
+ * This is only safe because `resolveScanStatus` now lets a live envelope win: a legacy row whose
+ * publish is known only from a timeline resolves to `published` and stays protected, while a row
+ * that was re-scanned resolves to its own draft and can be captured again.
  */
 export const canRecapture = (status: ScanUiStatus | null): boolean =>
   status === null || !isVerified(status);

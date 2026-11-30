@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canRecapture,
   countScanStatuses,
   resolveScanStatus,
   shouldPoll,
@@ -91,6 +92,46 @@ describe("resolveScanStatus", () => {
         hasPublishedTimeline: true,
       })
     ).toBe("published");
+  });
+
+  it("lets a live envelope win over an old publish timeline", () => {
+    // The timeline query matches any `exam-<term>-%` row with no date bound, so checking it first
+    // masked every later state as `published` once a student had ever been published. A re-scanned
+    // legacy row must show its own draft, or the teacher never sees `Review & Save`.
+    for (const status of ["queued", "extracting", "draft", "failed"] as const) {
+      expect(
+        resolveScanStatus({
+          envelope: envelopeWith(status),
+          hasResultRows: true,
+          hasPublishedTimeline: true,
+          now: at("2026-11-25T10:01:00.000Z"),
+        }),
+        `${status} must survive an old publish timeline`
+      ).toBe(status);
+    }
+  });
+
+  it("still reports published for an envelope that says so", () => {
+    expect(
+      resolveScanStatus({
+        envelope: envelopeWith("published"),
+        hasResultRows: true,
+        hasPublishedTimeline: true,
+      })
+    ).toBe("published");
+  });
+
+  it("keeps a published row protected from recapture", () => {
+    // Resolving the legacy row above to `draft` must not make it re-capturable — the guard reads
+    // the envelope, and a timeline-only publish still resolves to `published`.
+    const legacy = resolveScanStatus({
+      envelope: null,
+      hasResultRows: true,
+      hasPublishedTimeline: true,
+    });
+    expect(legacy).toBe("published");
+    expect(canRecapture(legacy)).toBe(false);
+    expect(canRecapture("draft")).toBe(true);
   });
 
   it("lets a failed envelope beat existing result rows — the draft is not current", () => {
