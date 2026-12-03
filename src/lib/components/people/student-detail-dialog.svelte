@@ -1,7 +1,6 @@
 <script lang="ts">
   import { toast } from "svelte-sonner";
-  import * as Dialog from "$lib/components/ui/dialog";
-  import { DIALOG_CONTENT as PEOPLE_DIALOG_CONTENT } from "./people-dialog";
+  import DialogShell from "./dialog-shell.svelte";
   import { Button } from "$lib/components/ui/button";
   import PersonCell from "./person-cell.svelte";
   import { submitPeopleAction } from "./people-action-response";
@@ -232,15 +231,11 @@
   }
 </script>
 
-<Dialog.Root bind:open>
-  <Dialog.Content class={PEOPLE_DIALOG_CONTENT}>
-    <Dialog.Header>
-      <Dialog.Title class="text-lg font-semibold">{displayName ?? "Student"}</Dialog.Title>
-      <Dialog.Description class="text-sm text-muted-foreground">
-        {classLine}
-        {#if detail?.admissionNo != null}· ADM {detail.admissionNo}{/if}
-      </Dialog.Description>
-    </Dialog.Header>
+<DialogShell
+  bind:open
+  title={displayName ?? "Student"}
+  description={`${classLine}${detail?.admissionNo != null ? ` · ADM ${detail.admissionNo}` : ""}`}
+>
 
     {#if loading}
       <p class="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
@@ -304,22 +299,19 @@
         onactive={() => void toggleActive()}
       />
 
-      <div class="flex items-center justify-between gap-2 text-xs" aria-live="polite">
-        <span class="text-muted-foreground">
-          {#if saving}
-            Saving…
-          {:else if savedAt}
-            All changes saved
-          {:else if editable}
-            Changes save automatically
-          {/if}
-        </span>
-        <Button type="button" variant="outline" onclick={() => (open = false)}>Close</Button>
-      </div>
+      <!-- Autosave, so there is nothing to submit. The X in the header is the only close. -->
+      <p class="text-xs text-muted-foreground" aria-live="polite">
+        {#if saving}
+          Saving…
+        {:else if savedAt}
+          All changes saved
+        {:else if editable}
+          Changes save automatically
+        {/if}
+      </p>
     {:else}
       <p class="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
         No student selected.
       </p>
     {/if}
-  </Dialog.Content>
-</Dialog.Root>
+</DialogShell>

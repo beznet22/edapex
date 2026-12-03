@@ -57,9 +57,15 @@ function normalizePageSize(raw: string | null): PageSize {
   return (PAGE_SIZES as readonly number[]).includes(value) ? (value as PageSize) : 25;
 }
 
+/**
+ * A one-character query is valid.
+ *
+ * This used to require two, matching a submit-based search where a stray letter was noise. With a
+ * live filter the first keystroke has to count, and the server discarding it made the box clear
+ * itself mid-typing.
+ */
 function normalizeQuery(raw: string | null): string {
-  const value = (raw ?? "").trim().slice(0, 100);
-  return value.length >= 2 ? value : "";
+  return (raw ?? "").trim().slice(0, 100);
 }
 
 const TABS = ["staff", "parents", "roster", "students"] as const;
@@ -142,7 +148,6 @@ export function parsePeopleParams(input: {
       // The pool filters by where a pupil comes *from*, so the keys are deliberately distinct from
       // the roster's `classId`, which means where they are.
       fromClassId: positiveInt(searchParams.get("fromClassId")),
-      fromSectionId: positiveInt(searchParams.get("fromSectionId")),
       onboarding,
     };
     return poolFilters;

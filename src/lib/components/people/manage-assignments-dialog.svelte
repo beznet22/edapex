@@ -1,10 +1,8 @@
 <script lang="ts">
   import { invalidateAll } from "$app/navigation";
   import { toast } from "svelte-sonner";
-  import * as Dialog from "$lib/components/ui/dialog";
-  import {
-    DIALOG_CONTENT_WIDE as PEOPLE_DIALOG_CONTENT,
-  } from "./people-dialog";
+  import DialogShell from "./dialog-shell.svelte";
+  import FormField from "./form-field.svelte";
   import { Button } from "$lib/components/ui/button";
   import { Checkbox } from "$lib/components/ui/checkbox";
   import { Label } from "$lib/components/ui/label";
@@ -199,14 +197,12 @@
   );
 </script>
 
-<Dialog.Root bind:open>
-  <Dialog.Content class={PEOPLE_DIALOG_CONTENT}>
-    <Dialog.Header>
-      <Dialog.Title class="text-lg font-semibold">Manage assignments</Dialog.Title>
-      <Dialog.Description class="text-sm text-muted-foreground">
-        Create class subjects, then assign one teacher. Replacement needs confirmation.
-      </Dialog.Description>
-    </Dialog.Header>
+<DialogShell
+  bind:open
+  title="Manage assignments"
+  description="Create class subjects, then assign one teacher. Replacement needs confirmation."
+  width="2xl"
+>
 
     <div class="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 scrollbar-hide">
       {#each [["subjects", "Class subjects"], ["teacher", "Assign teacher"], ["conflicts", "Conflicts"], ["settings", "Settings"]] as [key, label]}
@@ -241,16 +237,7 @@
         onclass={selectClass}
         onsubject={(ids) => (selectedSubjects = ids)}
       />
-      <Dialog.Footer class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" onclick={() => (open = false)}>Close</Button>
-        <Button
-          type="button"
-          disabled={pending || !selectedClass || selectedSubjects.length === 0}
-          onclick={createOfferings}
-        >
-          {pending ? "Working…" : "Create class subjects"}
-        </Button>
-      </Dialog.Footer>
+
     {:else if step === "teacher"}
       <AssignTeacherStep
         {offerings}
@@ -259,8 +246,7 @@
         onselect={(ids) => (selectedOfferings = ids)}
       />
       <div class="grid gap-2 sm:grid-cols-2">
-        <div class="space-y-1">
-          <Label for="assignment-teacher" class="text-sm font-normal text-muted-foreground">Teacher</Label>
+        <FormField label="Teacher" for="assignment-teacher">
           <PeopleSelect
             id="assignment-teacher"
             ariaLabel="Teacher"
@@ -269,7 +255,7 @@
             placeholder="Select a teacher"
             onchange={(next) => (teacherId = Number(next))}
           />
-        </div>
+        </FormField>
         <div class="flex min-h-11 items-center gap-2">
           <Checkbox
             id="assignment-replace"
@@ -281,20 +267,30 @@
           </Label>
         </div>
       </div>
-      <Dialog.Footer class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" onclick={() => (open = false)}>Close</Button>
-        <Button
-          type="button"
-          disabled={pending || teacherId <= 0 || selectedOfferings.length === 0}
-          onclick={assignTeacher}
-        >
-          {pending ? "Working…" : "Assign teacher"}
-        </Button>
-      </Dialog.Footer>
+
     {:else if step === "conflicts"}
       <ConflictPanel conflicts={config.conflicts} labels={className} />
     {:else}
       <AssignmentToggle enabled={config.enabled} />
     {/if}
-  </Dialog.Content>
-</Dialog.Root>
+
+  {#snippet footer()}
+    {#if step === "subjects"}
+      <Button
+        type="button"
+        disabled={pending || !selectedClass || selectedSubjects.length === 0}
+        onclick={createOfferings}
+      >
+        {pending ? "Working…" : "Create class subjects"}
+      </Button>
+    {:else if step === "teacher"}
+      <Button
+        type="button"
+        disabled={pending || teacherId <= 0 || selectedOfferings.length === 0}
+        onclick={assignTeacher}
+      >
+        {pending ? "Working…" : "Assign teacher"}
+      </Button>
+    {/if}
+  {/snippet}
+</DialogShell>

@@ -27,6 +27,7 @@
   import type {
     ClassOption,
     ParentSort,
+    ClaimedRow,
     PeopleTab,
     PoolRow,
     StudentRosterRow,
@@ -39,6 +40,10 @@
   );
   /** The pool row currently being claimed, so its button can show progress and block re-taps. */
   let claimingStudentId = $state<number | null>(null);
+  /** The claimed row currently being transferred. */
+  let transferringStudentId = $state<number | null>(null);
+  /** Which of the two lists the Students tab shows. Local: flipping it must not re-fetch. */
+  let poolView = $state<"pool" | "claimed">("pool");
 
   const filters = $derived(data.filters);
   /**
@@ -58,7 +63,11 @@
   // Only shimmer when nothing is rendered yet (first paint / tab change);
   // a background re-fetch keeps the current rows visible.
   const busy = $derived(
-    isNavigating && staff === undefined && parents === undefined && students === undefined
+    isNavigating &&
+      staff === undefined &&
+      parents === undefined &&
+      students === undefined &&
+      pool === undefined
   );
   let createStaffOpen = $state(false);
   let manageOpen = $state(false);
@@ -91,6 +100,58 @@
 
   function handleTab(tab: PeopleTab): void {
     navigate({ tab });
+  }
+
+  /**
+   * Grant or revoke admin rights.
+   *
+   * One flag write. Three signals grant admin — this flag, the `it`/`admin` designation, and the
+   * `Admin`/`Super admin` role — so removing this flag does not necessarily remove access. The server
+   * refuses the last flag holder and self-demotion; both are re-checked there, not just here.
+   */
+  async function handleStaffAdmin(staffId: number, makeAdmin: boolean): Promise<void> {
+    const payload = new FormData();
+    payload.set("staffId", String(staffId));
+    payload.set("isAdmin", String(makeAdmin));
+
+    const reply = await submitPeopleAction("?/setStaffAdmin", payload);
+    if (reply.kind === "success") {
+      toast.success(makeAdmin ? "Administrator rights granted" : "Administrator rights removed");
+      await invalidateAll();
+    } else {
+      toast.error(reply.error);
+    }
+  }
+
+  /**
+   * Move a claimed pupil into a different class.
+   *
+   * The same one-in-flight guard as claiming: the server would reject a duplicate action anyway, but a
+   * button that fires twice on a double-tap produces an error the teacher did not cause.
+   */
+  async function handleTransfer(
+    row: ClaimedRow,
+    target: { classId: number; sectionId: number }
+  ): Promise<void> {
+    if (transferringStudentId !== null) return;
+    transferringStudentId = row.studentId;
+
+    const payload = new FormData();
+    payload.set("studentId", String(row.studentId));
+    payload.set("classId", String(target.classId));
+    payload.set("sectionId", String(target.sectionId));
+
+    try {
+      const reply = await submitPeopleAction("?/transferStudent", payload);
+      if (reply.kind === "success") {
+        toast.success(`${row.fullName} moved`);
+        await invalidateAll();
+      } else {
+        toast.error(reply.error);
+      }
+    } finally {
+      transferringStudentId = null;
+    }
   }
 
   /**
@@ -445,6 +506,10 @@
               onpagesize={handlePageSize}
               onfilter={handleFilter}
               onmanage={(staffId) => openManage(staffId)}
+              onadmin={data.canManage
+                ? (staffId: number, makeAdmin: boolean) => void handleStaffAdmin(staffId, makeAdmin)
+                : undefined}
+              currentStaffId={data.viewer.staffId}
               bind:createOpen={createStaffOpen}
             />
           {:else if data.tab === "parents" && parents}
@@ -500,8 +565,9 @@
           {:else if data.tab === "students" && pool}
             <StudentsPoolTab
               rows={pool.rows}
-              total={pool.total}
-              page={pool.page}
+              claimed={pool.claimed}
+              claimedClasses={pool.claimedClasses}
+              view={poolView}
               pageSize={pool.pageSize}
               fromClasses={pool.fromClasses}
               fromSelected={pool.fromSelected}
@@ -510,15 +576,11 @@
               blocked={pool.blocked}
               q={filters.q}
               claiming={claimingStudentId}
-              onsearch={(query) => navigate({ q: query })}
-              onfromclass={(option) =>
-                navigate({
-                  fromClassId: option?.classId ?? null,
-                  fromSectionId: option?.sectionId ?? null,
-                })}
-              onpage={handlePage}
-              onpagesize={handlePageSize}
+              transferring={transferringStudentId}
+              onview={(next) => (poolView = next)}
+              onfromclass={(option) => navigate({ fromClassId: option?.classId ?? null })}
               onclaim={handleClaim}
+              ontransfer={handleTransfer}
             />
           {/if}
         </div>

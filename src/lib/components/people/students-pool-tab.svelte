@@ -1,16 +1,21 @@
 <script lang="ts">
   import { Badge } from "$lib/components/ui/badge";
   import { Button } from "$lib/components/ui/button";
-  import { Input } from "$lib/components/ui/input";
-  import * as Popover from "$lib/components/ui/popover";
-  import Check from "@lucide/svelte/icons/check";
-  import ListFilter from "@lucide/svelte/icons/list-filter";
-  import Search from "@lucide/svelte/icons/search";
   import UserPlus from "@lucide/svelte/icons/user-plus";
+  import ArrowRightLeft from "@lucide/svelte/icons/arrow-right-left";
+  import { Button as Btn } from "$lib/components/ui/button";
   import PeoplePager from "./people-pager.svelte";
+  import PeopleSkeleton from "./people-skeleton.svelte";
   import PeopleSelect from "./people-select.svelte";
   import PeopleEmptyState from "./people-empty-state.svelte";
-  import type { ClassOption, PoolRow } from "$lib/server/people/people-types";
+  import PeopleTable from "./people-table.svelte";
+  import PersonCell from "./person-cell.svelte";
+  import type { PoolRow } from "$lib/server/people/people-types";
+  import type { ClaimedRow } from "$lib/server/promotions/claim.service";
+  import { searchTerms, slicePool } from "$lib/promotions/pool-filter";
+
+  /** A class, without a section — the pool filters by class across every section. */
+  type ClassFilterOption = { classId: number; className: string | null };
 
   /**
    * The claim pool.
@@ -25,8 +30,9 @@
 
   let {
     rows,
-    total,
-    page,
+    claimed = [],
+    claimedClasses = [],
+    view = "pool",
     pageSize,
     fromClasses,
     fromSelected,
@@ -34,54 +40,167 @@
     years,
     blocked,
     q,
-    onsearch,
+    onview,
     onfromclass,
-    onpage,
-    onpagesize,
     onclaim,
+    ontransfer,
     claiming = null,
+    transferring = null,
   }: {
+    /** **Every** claimable row. Filtering and paging happen here, not on the server. */
     rows: PoolRow[];
-    total: number;
-    page: number;
+    /**
+     * **Every** pupil already enrolled in the target year, with who claimed them.
+     *
+     * The counterpart the pool never had: a claim is silent, so a teacher whose pupil was taken by
+     * mistake sees only an absence and has nowhere to look.
+     */
+    claimed?: ClaimedRow[];
+    /** Target-year classes, for the claimed view's filter — a different id space from `fromClasses`. */
+    claimedClasses?: ClassFilterOption[];
+    /** `pool` = to claim; `claimed` = already in the year. */
+    view?: "pool" | "claimed";
     pageSize: number;
-    fromClasses: ClassOption[];
-    fromSelected: ClassOption | null;
+    fromClasses: ClassFilterOption[];
+    fromSelected: ClassFilterOption | null;
     teachable: { classId: number; sectionId: number; className: string | null; sectionName: string | null }[];
     years: { source: { id: number; title: string }; target: { id: number; title: string } } | null;
     blocked: string | null;
     q: string;
-    onsearch: (query: string) => void;
-    onfromclass: (option: ClassOption | null) => void;
-    onpage: (page: number) => void;
-    onpagesize: (size: 25 | 50 | 100) => void;
+    onview: (view: "pool" | "claimed") => void;
+    onfromclass: (option: ClassFilterOption | null) => void;
     /** Called with the pupil and the class to claim them into. */
     onclaim: (row: PoolRow, target: { classId: number; sectionId: number }) => void;
+    /** Called with the pupil and the class to move them into. */
+    ontransfer: (row: ClaimedRow, target: { classId: number; sectionId: number }) => void;
     /** The pupil currently being claimed, so their row can show progress. */
     claiming?: number | null;
+    /** The pupil currently being transferred. */
+    transferring?: number | null;
   } = $props();
 
-  let filterOpen = $state(false);
   /**
-   * The search box is uncontrolled between navigations by design: typing must not trigger a request
-   * per keystroke. `$effect` re-seeds it when the server value changes, which is the only path by
-   * which `q` moves (submit, or a tab/class change).
+   * Live search — **entirely client-side**.
+   *
+   * An earlier version debounced and called `goto`, which re-ran the server load and re-rendered the
+   * tab on every pause in typing. The caret left the input mid-word, so the box was unusable. The
+   * pool is ~630 rows of four short fields; filtering it here is instant and costs nothing.
+   *
+   * `q` is still mirrored into the URL after a pause, so a reload keeps the view — but that happens
+   * through `replaceState` with invalidation off, so it cannot re-render this component.
    */
-  let searchText = $state(q);
+  let searchPage = $state(1);
+  /**
+   * Rows per page — local, like the search.
+   *
+   * The whole pool is already in memory, so changing the size is a re-slice rather than a request.
+   * It was wired to a no-op while the pool was server-paged, which made the control look broken: it
+   * moved and nothing changed.
+   */
+  let localPageSize = $state(pageSize);
+  /**
+   * Class filter for the Claimed view, independent of the pool's.
+   *
+   * They mean different things — the pool filters by last year's class, the claimed list by this
+   * year's — and they index different rows, so sharing one value made the claimed list vanish the
+   * moment a pool class was chosen.
+   */
+  let claimedFilterClassId = $state<number | null>(null);
+  // The header's search box owns the query; this tab only reads it. Reset to page 1 when it changes,
+  // so a narrower search does not leave the list on an empty page 4.
   $effect(() => {
-    if (q !== searchText) searchText = q;
+    void q;
+    searchPage = 1;
   });
+
+  const terms = $derived(searchTerms(q));
+  const isClaimed = $derived(view === "claimed");
+
+  /** The rows for whichever view is active, filtered and paginated. */
+  const poolPage = $derived(
+    slicePool(rows, terms, fromSelected?.classId ?? null, searchPage, localPageSize)
+  );
+
+  /**
+   * The claimed view filters client-side too — same reason as the pool: a live search cannot round
+   * trip without stealing the caret. `slicePool` needs the pool's shape, so the class filter is
+   * applied here against the *destination* class rather than an origin one.
+   */
+  const claimedPage = $derived.by(() => {
+    /**
+     * The **pool's** class filter does not apply here.
+     *
+     * It selects a class from the *previous* year, and these rows carry a class from the *current*
+     * one — different id spaces. Applying it meant choosing any class emptied the list, which read as
+     * a bug. Selecting a class in the Claimed view should narrow by where pupils are **now**, so that
+     * is what `claimedFilterClassId` carries.
+     */
+    const filtered = claimed.filter((row) => {
+      if (claimedFilterClassId !== null && row.classId !== claimedFilterClassId) return false;
+      if (terms.length === 0) return true;
+      const haystack = [
+        ...row.fullName.toUpperCase().replace(/[^A-Z0-9\s]/g, " ").split(/\s+/),
+        ...(row.admissionNo === null ? [] : [String(row.admissionNo)]),
+      ].filter(Boolean);
+      return terms.every((term) => haystack.some((token) => token.includes(term)));
+    });
+
+    // Prefix hits first, same rule as everywhere else.
+    const ranked = [...filtered].sort((a, b) => {
+      const rank = (row: ClaimedRow): number => {
+        if (terms.length === 0) return 0;
+        const tokens = [
+          ...row.fullName.toUpperCase().replace(/[^A-Z0-9\s]/g, " ").split(/\s+/),
+          ...(row.admissionNo === null ? [] : [String(row.admissionNo)]),
+        ].filter(Boolean);
+        return terms.every((term) => tokens.some((token) => token.startsWith(term))) ? 0 : 1;
+      };
+      return rank(a) - rank(b);
+    });
+
+    const totalPages = Math.max(1, Math.ceil(ranked.length / localPageSize));
+    const current = Math.min(Math.max(1, searchPage), totalPages);
+    const start = (current - 1) * localPageSize;
+    return { rows: ranked.slice(start, start + localPageSize), total: ranked.length, page: current };
+  });
+
+  const total = $derived(isClaimed ? claimedPage.total : poolPage.total);
+  const page = $derived(isClaimed ? claimedPage.page : poolPage.page);
+  const visible = $derived(isClaimed ? claimedPage.rows : poolPage.rows);
+
+  /**
+   * Class-only options.
+   *
+   * A teacher holding last year's register knows a pupil's class, not which section they sat in — and
+   * the pool spans every section of the class, so offering `LOWER BASIC 2A` and `2B` separately would
+   * imply a narrowing that does not exist.
+   */
+  /**
+   * The picker lists whichever year the active view filters on.
+   *
+   * Class ids are per-year: `CRECHE` is 12 in the source year and 757 in the target. Offering the
+   * source list while filtering claimed rows meant selecting a class matched nothing.
+   */
+  const activeClasses = $derived(isClaimed ? claimedClasses : fromClasses);
 
   const classOptions = $derived([
     { value: "", label: "All classes" },
-    ...fromClasses.map((option) => ({
-      value: `${option.classId}:${option.sectionId}`,
-      label: `${option.className ?? ""} ${option.sectionName ?? ""}`.trim(),
+    ...activeClasses.map((option) => ({
+      value: String(option.classId),
+      label: (option.className ?? "").trim(),
     })),
   ]);
 
+  // Whichever view is active owns its own selection: they are different id spaces and different
+  // questions, so one shared value emptied the claimed list whenever a pool class was chosen.
   const selectedClassValue = $derived(
-    fromSelected ? `${fromSelected.classId}:${fromSelected.sectionId}` : ""
+    isClaimed
+      ? claimedFilterClassId === null
+        ? ""
+        : String(claimedFilterClassId)
+      : fromSelected
+        ? String(fromSelected.classId)
+        : ""
   );
 
   const targetOptions = $derived(
@@ -109,18 +228,38 @@
 
   const needsTargetChoice = $derived(teachable.length > 1);
 
-  function submitSearch(): void {
-    onsearch(searchText.trim());
-  }
+  /** Column sets match the Roster tab's shape; Claimed adds who did it. */
+  const poolColumns = [
+    { key: "name", label: "Student" },
+    { key: "admission", label: "Admission no" },
+    { key: "class", label: "Last year's class" },
+    { key: "actions", label: "Actions", align: "right" as const },
+  ];
+
+  const claimedColumns = [
+    { key: "name", label: "Student" },
+    { key: "admission", label: "Admission no" },
+    { key: "class", label: "Current class" },
+    { key: "claimant", label: "Claimed by" },
+    { key: "actions", label: "Actions", align: "right" as const },
+  ];
 
   function handleClassChange(value: string): void {
     if (value === "") {
       onfromclass(null);
       return;
     }
-    const [classId, sectionId] = value.split(":").map(Number);
-    if (!Number.isFinite(classId) || !Number.isFinite(sectionId)) return;
-    const option = fromClasses.find((row) => row.classId === classId && row.sectionId === sectionId);
+    const classId = Number(value);
+    // Paging is local now, so reset it here rather than expecting a navigation to do it.
+    searchPage = 1;
+
+    if (isClaimed) {
+      claimedFilterClassId = Number.isFinite(classId) ? classId : null;
+      return;
+    }
+
+    if (!Number.isFinite(classId)) return;
+    const option = fromClasses.find((row) => row.classId === classId);
     if (option) onfromclass(option);
   }
 
@@ -130,7 +269,6 @@
     onclaim(row, { classId, sectionId });
   }
 
-  const activeFilters = $derived(fromSelected !== null ? 1 : 0);
 </script>
 
 {#if blocked}
@@ -138,103 +276,58 @@
 {:else}
   <div class="flex min-w-0 flex-col gap-3">
     <!--
-      Controls stack on a phone and sit inline from `sm:`. `min-w-0` throughout, because the search
-      input and the class picker both refuse to shrink below their content otherwise and push the row
-      past the viewport.
+      Search lives in the page header, not here. Two inputs over the same query meant two places to
+      type and no way to tell which one applied. The header's box already filters this tab.
     -->
-    <div class="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
-      <form
-        class="flex min-w-0 flex-1 gap-2"
-        onsubmit={(event) => {
-          event.preventDefault();
-          submitSearch();
-        }}
-      >
-        <div class="relative min-w-0 flex-1">
-          <Search class="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            bind:value={searchText}
-            placeholder="Name or admission number"
-            class="min-h-12 ps-9 sm:min-h-9"
-            aria-label="Search the claim pool"
-          />
+    <!--
+      Two rows, matching the Roster tab: the view switch and class filter on top, the destination
+      picker below. A single cramped row put a segmented control, a dropdown and a label side by side,
+      which read as one dense block and did not wrap on a phone.
+    -->
+    <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div
+          class="flex w-full shrink-0 rounded-lg border border-border p-1 sm:w-auto"
+          role="group"
+          aria-label="Which pupils"
+        >
+          <Btn
+            variant={view === "pool" ? "default" : "ghost"}
+            size="sm"
+            aria-pressed={view === "pool"}
+            class="min-h-11 flex-1 sm:min-h-9"
+            onclick={() => onview("pool")}
+          >
+            To claim
+            <span class="ms-1.5 tabular-nums text-xs opacity-70">{rows.length}</span>
+          </Btn>
+          <Btn
+            variant={view === "claimed" ? "default" : "ghost"}
+            size="sm"
+            aria-pressed={view === "claimed"}
+            class="min-h-11 flex-1 sm:min-h-9"
+            onclick={() => onview("claimed")}
+          >
+            Claimed
+            <span class="ms-1.5 tabular-nums text-xs opacity-70">{claimed.length}</span>
+          </Btn>
         </div>
-        <Button type="submit" variant="outline" class="min-h-12 shrink-0 sm:min-h-9">Search</Button>
-      </form>
 
-      <div class="flex min-w-0 gap-2">
-        <div class="min-w-0 flex-1 sm:w-56 sm:flex-none">
+        <div class="w-full sm:w-56">
           <PeopleSelect
             value={selectedClassValue}
             options={classOptions}
             placeholder="All classes"
-            ariaLabel="Filter by last year's class"
-            class="min-h-12 sm:min-h-9"
+            ariaLabel={isClaimed ? "Filter by claimed class" : "Filter by last year's class"}
+            class="min-h-11"
             contentClass="max-h-72"
             onchange={handleClassChange}
           />
         </div>
-
-        <!-- Filter menu, kept separate from the class picker: they narrow different things. -->
-        <Popover.Root bind:open={filterOpen}>
-          <Popover.Trigger>
-            {#snippet child({ props })}
-              <Button
-                {...props}
-                variant={activeFilters > 0 ? "default" : "outline"}
-                size="icon"
-                class="min-h-12 min-w-12 shrink-0 sm:min-h-9 sm:min-w-9"
-                aria-label="Pool filters"
-                title="Pool filters"
-              >
-                <ListFilter class="size-4" />
-              </Button>
-            {/snippet}
-          </Popover.Trigger>
-          <Popover.Content align="end" sideOffset={6} class="w-64 p-3">
-            <p class="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Last year's class
-            </p>
-            <div class="max-h-64 space-y-0.5 overflow-y-auto overflow-x-hidden">
-              <button
-                type="button"
-                class="flex w-full items-center gap-2 rounded-md px-2 py-2 text-start text-sm hover:bg-accent"
-                onclick={() => {
-                  onfromclass(null);
-                  filterOpen = false;
-                }}
-              >
-                {#if fromSelected === null}<Check class="size-4" />{:else}<span class="size-4"></span>{/if}
-                All classes
-              </button>
-              {#each fromClasses as option (option.classId + ":" + option.sectionId)}
-                {@const isActive =
-                  fromSelected?.classId === option.classId &&
-                  fromSelected?.sectionId === option.sectionId}
-                <button
-                  type="button"
-                  class="flex w-full items-center gap-2 rounded-md px-2 py-2 text-start text-sm hover:bg-accent"
-                  onclick={() => {
-                    onfromclass(option);
-                    filterOpen = false;
-                  }}
-                >
-                  {#if isActive}<Check class="size-4" />{:else}<span class="size-4"></span>{/if}
-                  <span class="truncate">
-                    {option.className ?? ""}{option.sectionName ?? ""}
-                  </span>
-                </button>
-              {/each}
-            </div>
-          </Popover.Content>
-        </Popover.Root>
       </div>
-    </div>
 
-    {#if needsTargetChoice}
-      <div class="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
-        <span class="shrink-0 text-xs text-muted-foreground">Claim into</span>
-        <div class="min-w-0 sm:w-64">
+      {#if needsTargetChoice}
+        <div class="w-full lg:w-64">
           <PeopleSelect
             bind:value={chosenTarget}
             onchange={(value) => {
@@ -242,65 +335,186 @@
               chosenTarget = value;
             }}
             options={targetOptions}
-            placeholder="Choose your class"
-            ariaLabel="Class to claim into"
-            class="min-h-12 sm:min-h-9"
+            placeholder={isClaimed ? "Move into…" : "Claim into…"}
+            ariaLabel={isClaimed ? "Class to move into" : "Class to claim into"}
+            class="min-h-11"
             contentClass="max-h-72"
           />
         </div>
-      </div>
-    {/if}
+      {/if}
+    </div>
 
+    <!--
+      The summary adapts to the view. "not yet enrolled in" is meaningless on the Claimed tab, where
+      every row is enrolled by definition.
+    -->
     <p class="text-sm text-muted-foreground">
-      {#if years}
+      {#if isClaimed}
+        {total} pupil(s) enrolled in {years?.target.title ?? "the current year"}.
+      {:else if years}
         {total} pupil(s) from {years.source.title} not yet enrolled in {years.target.title}.
       {:else}
         {total} pupil(s) to claim.
       {/if}
     </p>
 
-    {#if rows.length === 0}
+    {#if rows.length === 0 && blocked === null && years === null}
+      <!-- First paint: the pool has not arrived. Distinct from "nothing to claim", which is a real
+           answer and must not be pre-empted by a shimmer. -->
+      <PeopleSkeleton rows={5} />
+    {:else if rows.length === 0}
       <PeopleEmptyState
         title="Nothing left to claim"
-        description={q === "" && fromSelected === null
+        description={q.trim() === "" && fromSelected === null
           ? "Every pupil from last year has been claimed. The leftovers audit will show anything unaccounted for."
           : "No pupil matches that search or class filter."}
       />
     {:else}
-      <ul class="min-w-0 divide-y divide-border rounded-lg border border-border">
-        {#each rows as row (row.studentId)}
-          <li class="flex min-h-12 min-w-0 items-center gap-2 px-3 py-2 sm:min-h-11">
-            <!--
-              `min-w-0 flex-1 truncate` on the name is what keeps a long name from widening the row
-              past the viewport. The meta column shrinks last.
-            -->
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-sm">{row.fullName}</p>
-              <p class="truncate text-xs text-muted-foreground">
-                {#if row.admissionNo !== null}#{row.admissionNo}{/if}
-                {#if row.fromClassName}
-                  · {row.fromClassName}{row.fromSectionName ?? ""}
-                {/if}
-              </p>
-            </div>
-            {#if row.fromClassName === null}
-              <Badge variant="outline" class="shrink-0">no class last year</Badge>
+      <!--
+        The same `PeopleTable` the Roster tab uses, with the same `PersonCell`. A hand-rolled `<ul>`
+        here made this tab look like a different application — different row height, no header, no
+        avatar — while every other tab shares one table.
+      -->
+      <PeopleTable columns={isClaimed ? claimedColumns : poolColumns} rows={visible}>
+        {#snippet row(entry: PoolRow | ClaimedRow)}
+          <td class="px-3 py-3">
+            <PersonCell name={entry.fullName} colorful />
+          </td>
+          <td class="px-3 py-3 text-sm tabular-nums text-muted-foreground">
+            {entry.admissionNo ?? "—"}
+          </td>
+          <td class="px-3 py-3 text-sm text-muted-foreground">
+            {#if isClaimed}
+              {@const claimedRow = entry as ClaimedRow}
+              {claimedRow.className
+                ? `${claimedRow.className}${claimedRow.sectionName ?? ""}`
+                : "—"}
+            {:else}
+              {@const poolRow = entry as PoolRow}
+              {poolRow.fromClassName
+                ? `${poolRow.fromClassName}${poolRow.fromSectionName ?? ""}`
+                : "no class last year"}
             {/if}
-            <Button
-              size="sm"
-              class="min-h-12 shrink-0 sm:min-h-9"
-              disabled={claiming !== null || chosenTarget === ""}
-              onclick={() => claim(row)}
-            >
-              <UserPlus class="size-4" />
-              <span class="ms-1 hidden sm:inline">Add to my class</span>
-              <span class="ms-1 sm:hidden">Add</span>
-            </Button>
-          </li>
-        {/each}
-      </ul>
+          </td>
+          {#if isClaimed}
+            {@const claimedRow = entry as ClaimedRow}
+            <td class="px-3 py-3">
+              {#if claimedRow.promotedBy}
+                <span class="truncate text-sm text-muted-foreground">{claimedRow.promotedBy}</span>
+              {:else}
+                <Badge variant="secondary">unattributed</Badge>
+              {/if}
+            </td>
+          {/if}
+          <td class="px-3 py-3 text-right">
+            {#if isClaimed}
+              {@const claimedRow = entry as ClaimedRow}
+              <Btn
+                size="sm"
+                variant="outline"
+                disabled={transferring !== null || chosenTarget === ""}
+                onclick={() => {
+                  const [classId, sectionId] = chosenTarget.split(":").map(Number);
+                  if (!Number.isFinite(classId) || !Number.isFinite(sectionId)) return;
+                  ontransfer(claimedRow, { classId, sectionId });
+                }}
+              >
+                <ArrowRightLeft class="size-4" />
+                <span class="ms-1">Transfer</span>
+              </Btn>
+            {:else}
+              {@const poolRow = entry as PoolRow}
+              <Btn
+                size="sm"
+                disabled={claiming !== null || chosenTarget === ""}
+                onclick={() => claim(poolRow)}
+              >
+                <UserPlus class="size-4" />
+                <span class="ms-1">Add to my class</span>
+              </Btn>
+            {/if}
+          </td>
+        {/snippet}
 
-      <PeoplePager {page} {pageSize} {total} onpage={onpage} onpagesize={onpagesize} />
+        {#snippet card(entry: PoolRow | ClaimedRow)}
+          <div class="rounded-xl border border-border bg-card p-4">
+            <div class="flex items-start justify-between gap-3">
+              <PersonCell
+                name={entry.fullName}
+                colorful
+                secondary={isClaimed
+                  ? (() => {
+                      const row = entry as ClaimedRow;
+                      return row.className ? `${row.className}${row.sectionName ?? ""}` : "—";
+                    })()
+                  : (() => {
+                      const row = entry as PoolRow;
+                      return row.fromClassName
+                        ? `was ${row.fromClassName}${row.fromSectionName ?? ""}`
+                        : "no class last year";
+                    })()}
+                tertiary={entry.admissionNo ? `ADM ${entry.admissionNo}` : "No admission number"}
+              />
+            </div>
+
+            <div class="mt-3 flex items-center justify-end gap-2">
+              {#if isClaimed}
+                {@const claimedRow = entry as ClaimedRow}
+                {#if claimedRow.promotedBy}
+                  <span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                    {claimedRow.promotedBy}
+                  </span>
+                {/if}
+                <Btn
+                  size="sm"
+                  variant="outline"
+                  class="min-h-11"
+                  disabled={transferring !== null || chosenTarget === ""}
+                  onclick={() => {
+                    const [classId, sectionId] = chosenTarget.split(":").map(Number);
+                    if (!Number.isFinite(classId) || !Number.isFinite(sectionId)) return;
+                    ontransfer(claimedRow, { classId, sectionId });
+                  }}
+                >
+                  <ArrowRightLeft class="size-4" />
+                  <span class="ms-1">Transfer</span>
+                </Btn>
+              {:else}
+                {@const poolRow = entry as PoolRow}
+                <Btn
+                  size="sm"
+                  class="min-h-11"
+                  disabled={claiming !== null || chosenTarget === ""}
+                  onclick={() => claim(poolRow)}
+                >
+                  <UserPlus class="size-4" />
+                  <span class="ms-1">Add to my class</span>
+                </Btn>
+              {/if}
+            </div>
+          </div>
+        {/snippet}
+
+        {#snippet empty()}
+          {isClaimed
+            ? "No pupil in this year matches that filter yet."
+            : "No pupil matches that search or class filter."}
+        {/snippet}
+      </PeopleTable>
+
+      <PeoplePager
+        {page}
+        pageSize={localPageSize}
+        {total}
+        onpage={(next) => (searchPage = next)}
+        onpagesize={(size) => {
+          // Compute the new page from the OLD size first — assigning `localPageSize` then reading it
+          // here would divide by the new value and land on the wrong page.
+          const firstRow = (page - 1) * localPageSize;
+          searchPage = Math.floor(firstRow / size) + 1;
+          localPageSize = size;
+        }}
+      />
     {/if}
   </div>
 {/if}

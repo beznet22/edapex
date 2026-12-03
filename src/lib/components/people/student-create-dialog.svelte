@@ -5,7 +5,8 @@
   import { Label } from "$lib/components/ui/label";
   import PeopleSelect from "./people-select.svelte";
   import SiblingPicker, { type SiblingSearchRow } from "./sibling-picker.svelte";
-  import { DIALOG_CONTENT } from "./people-dialog";
+  import DialogShell from "./dialog-shell.svelte";
+  import FormField from "./form-field.svelte";
   import { submitPeopleAction } from "./people-action-response";
   import type { ClassOption } from "$lib/server/people/people-types";
 
@@ -52,8 +53,6 @@
   let error = $state<string | null>(null);
   let created = $state<CreatedStudent | null>(null);
   let sibling = $state<SiblingSearchRow | null>(null);
-
-  const inputClass = "min-h-11 bg-background text-foreground sm:min-h-9";
 
   const classOptions = $derived(
     options.classes.map((option) => ({
@@ -159,14 +158,12 @@
   }
 </script>
 
-<Dialog.Root bind:open>
-  <Dialog.Content class={DIALOG_CONTENT}>
-    <Dialog.Header>
-      <Dialog.Title class="text-lg font-semibold">Add student</Dialog.Title>
-      <Dialog.Description class="text-sm text-muted-foreground">
-        Creates the student, a login, and either links an existing parent or creates one.
-      </Dialog.Description>
-    </Dialog.Header>
+<DialogShell
+  bind:open
+  title="Add student"
+  description="Creates the student, a login, and either links an existing parent or creates one."
+  width="2xl"
+>
 
     {#if created}
       <div class="space-y-3">
@@ -189,9 +186,6 @@
             Linked to an existing parent; no new parent login was created.
           </p>
         {/if}
-        <Dialog.Footer class="flex justify-end">
-          <Button type="button" onclick={() => (open = false)}>Done</Button>
-        </Dialog.Footer>
       </div>
     {:else}
       {#if error}
@@ -211,10 +205,7 @@
             void submit();
           }}
         >
-          <div class="space-y-1 sm:col-span-2">
-            <Label for="new-student-class" class="text-sm font-normal text-muted-foreground">
-              Class and section
-            </Label>
+          <FormField label="Class and section" for="new-student-class" class="sm:col-span-2">
             <PeopleSelect
               id="new-student-class"
               ariaLabel="Class and section"
@@ -223,85 +214,58 @@
               placeholder="Select a class"
               onchange={(next) => field("classValue", next)}
             />
-          </div>
+          </FormField>
 
-          <div class="space-y-1">
-            <Label for="new-student-first" class="text-sm font-normal text-muted-foreground">
-              First name
-            </Label>
+          <FormField label="First name" for="new-student-first">
             <Input
               id="new-student-first"
-              class={inputClass}
               value={form.firstName}
               oninput={(event) => field("firstName", event.currentTarget.value)}
               required
             />
-          </div>
-          <div class="space-y-1">
-            <Label for="new-student-last" class="text-sm font-normal text-muted-foreground">
-              Last name
-            </Label>
+          </FormField>
+          <FormField label="Last name" for="new-student-last">
             <Input
               id="new-student-last"
-              class={inputClass}
               value={form.lastName}
               oninput={(event) => field("lastName", event.currentTarget.value)}
               required
             />
-          </div>
-          <div class="space-y-1">
-            <Label for="new-student-email" class="text-sm font-normal text-muted-foreground">
-              Student email
-            </Label>
+          </FormField>
+          <FormField label="Student email" for="new-student-email">
             <Input
               id="new-student-email"
-              class={inputClass}
               type="email"
               value={form.email}
               oninput={(event) => field("email", event.currentTarget.value)}
             />
-          </div>
-          <div class="space-y-1">
-            <Label for="new-student-mobile" class="text-sm font-normal text-muted-foreground">
-              Student mobile
-            </Label>
+          </FormField>
+          <FormField label="Student mobile" for="new-student-mobile">
             <Input
               id="new-student-mobile"
-              class={inputClass}
               type="tel"
               value={form.mobile}
               oninput={(event) => field("mobile", event.currentTarget.value)}
             />
-          </div>
-          <div class="space-y-1">
-            <Label for="new-student-dob" class="text-sm font-normal text-muted-foreground">
-              Date of birth
-            </Label>
+          </FormField>
+          <FormField label="Date of birth" for="new-student-dob">
             <Input
               id="new-student-dob"
-              class={inputClass}
               type="date"
               value={form.dateOfBirth}
               oninput={(event) => field("dateOfBirth", event.currentTarget.value)}
             />
-          </div>
-          <div class="space-y-1">
-            <Label for="new-student-admission" class="text-sm font-normal text-muted-foreground">
-              Admission no (blank = auto)
-            </Label>
+          </FormField>
+          <FormField label="Admission no (blank = auto)" for="new-student-admission">
             <Input
               id="new-student-admission"
-              class={inputClass}
               type="number"
               min="1"
               value={form.admissionNo}
               oninput={(event) => field("admissionNo", event.currentTarget.value)}
             />
-          </div>
-          <div class="space-y-1">
-            <Label for="new-student-gender" class="text-sm font-normal text-muted-foreground">
-              Gender
-            </Label>
+          </FormField>
+          <FormField label="Gender" for="new-student-gender">
             <PeopleSelect
               id="new-student-gender"
               ariaLabel="Gender"
@@ -310,11 +274,8 @@
               placeholder="Select gender"
               onchange={(next) => field("genderId", next)}
             />
-          </div>
-          <div class="space-y-1">
-            <Label for="new-student-category" class="text-sm font-normal text-muted-foreground">
-              Category
-            </Label>
+          </FormField>
+          <FormField label="Category" for="new-student-category">
             <PeopleSelect
               id="new-student-category"
               ariaLabel="Category"
@@ -323,16 +284,13 @@
               placeholder="Select category"
               onchange={(next) => field("categoryId", next)}
             />
-          </div>
+          </FormField>
 
           <div class="sm:col-span-2">
             <SiblingPicker selected={sibling} onselect={selectSibling} />
           </div>
 
-          <div class="space-y-1">
-            <Label for="new-student-relation" class="text-sm font-normal text-muted-foreground">
-              Guardian relation
-            </Label>
+          <FormField label="Guardian relation" for="new-student-relation">
             <PeopleSelect
               id="new-student-relation"
               ariaLabel="Guardian relation"
@@ -340,44 +298,32 @@
               options={relationOptions}
               onchange={(next) => field("guardianRelation", next)}
             />
-          </div>
-          <div class="space-y-1">
-            <Label for="new-student-guardian-name" class="text-sm font-normal text-muted-foreground">
-              Guardian name
-            </Label>
+          </FormField>
+          <FormField label="Guardian name" for="new-student-guardian-name">
             <Input
               id="new-student-guardian-name"
-              class={inputClass}
               value={form.guardiansName}
               oninput={(event) => field("guardiansName", event.currentTarget.value)}
               required
             />
-          </div>
-          <div class="space-y-1">
-            <Label for="new-student-guardian-email" class="text-sm font-normal text-muted-foreground">
-              Guardian email
-            </Label>
+          </FormField>
+          <FormField label="Guardian email" for="new-student-guardian-email">
             <Input
               id="new-student-guardian-email"
-              class={inputClass}
               type="email"
               value={form.guardiansEmail}
               oninput={(event) => field("guardiansEmail", event.currentTarget.value)}
               required
             />
-          </div>
-          <div class="space-y-1">
-            <Label for="new-student-guardian-mobile" class="text-sm font-normal text-muted-foreground">
-              Guardian mobile
-            </Label>
+          </FormField>
+          <FormField label="Guardian mobile" for="new-student-guardian-mobile">
             <Input
               id="new-student-guardian-mobile"
-              class={inputClass}
               type="tel"
               value={form.guardiansMobile}
               oninput={(event) => field("guardiansMobile", event.currentTarget.value)}
             />
-          </div>
+          </FormField>
 
           {#if sibling}
             <p class="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground sm:col-span-2">
@@ -385,16 +331,17 @@
               parent record.
             </p>
           {/if}
-          <Dialog.Footer class="flex flex-col-reverse gap-2 sm:col-span-2 sm:flex-row sm:justify-end">
-            <Button type="button" variant="outline" onclick={() => (open = false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={pending}>
-              {pending ? "Creating…" : "Create student"}
-            </Button>
-          </Dialog.Footer>
         </form>
       {/if}
     {/if}
-  </Dialog.Content>
-</Dialog.Root>
+
+  {#snippet footer()}
+    {#if created}
+      <Button type="button" onclick={() => (open = false)}>Done</Button>
+    {:else}
+      <Button type="submit" form="student-create-form" disabled={pending}>
+        {pending ? "Creating…" : "Create student"}
+      </Button>
+    {/if}
+  {/snippet}
+</DialogShell>

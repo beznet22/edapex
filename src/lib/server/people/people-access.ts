@@ -5,17 +5,52 @@ export type PeopleUser =
       staffId?: number | null;
       designation?: string | null;
       isAdministrator?: boolean;
+      /** `infix_roles.name`, e.g. `Admin`, `Super admin`, `Teacher`. */
+      roleName?: string | null;
+      /** `users.role_id`. Present on every auth user; resolved to a name where it matters. */
+      roleId?: number | null;
     }
   | null
   | undefined;
 
+/**
+ * The admin roles, by name.
+ *
+ * Measured on staging: 10 users hold the `Admin` role and **every one** has
+ * `users.is_administrator = 'no'`. Before this was checked, those ten were treated as ordinary
+ * teachers — the role said Admin and the code ignored it.
+ */
+const ADMIN_ROLES = new Set(["Admin", "Super admin"]);
+
+/**
+ * The role **ids** that mean admin.
+ *
+ * `roleName` is checked when a caller has resolved it; otherwise the id is compared, because the auth
+ * service does not join `infix_roles` on its hot path and `isAdminOrIt` must stay synchronous.
+ *
+ * Verified against the live `infix_roles` table: 1 = Super admin, 5 = Admin. **5, not 2** — role 2 is
+ * `Student` and holds 900 users, so an off-by-one here would make every pupil an admin.
+ */
+const ADMIN_ROLE_IDS = new Set<number>([1, 5]);
+
+/**
+ * Three signals grant admin, and any one is enough.
+ *
+ *   - `users.is_administrator` — the explicit flag, and the only one the "Make admin" button writes.
+ *   - `sm_staffs.designation` — `it` / `admin` job titles, derived from `designation_id`. Used by
+ *     `api/uploads`, filestore and model selection, so dropping it here would silently revoke access
+ *     those places still grant.
+ *   - `infix_roles.name` — the role the school actually set.
+ *
+ * Read-union, single write target: the button can only *add* admin, never accidentally remove access
+ * someone has by role or designation.
+ */
 export function isAdminOrIt(user: PeopleUser): boolean {
   if (!user) return false;
-  return (
-    user.isAdministrator === true ||
-    user.designation === "admin" ||
-    user.designation === "it"
-  );
+  if (user.isAdministrator === true) return true;
+  if (user.designation === "admin" || user.designation === "it") return true;
+  if (user.roleName != null && ADMIN_ROLES.has(user.roleName)) return true;
+  return user.roleId != null && ADMIN_ROLE_IDS.has(user.roleId);
 }
 
 export function canAccessPeople(user: PeopleUser): boolean {

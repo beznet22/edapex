@@ -1,9 +1,10 @@
 <script lang="ts">
   import { invalidateAll } from "$app/navigation";
   import { toast } from "svelte-sonner";
-  import * as Dialog from "$lib/components/ui/dialog";
-  import { DIALOG_CONTENT_WIDE as PEOPLE_DIALOG_CONTENT, FIELD_INPUT, FIELD_LABEL } from "./people-dialog";
+  import DialogShell from "./dialog-shell.svelte";
+  import FormField from "./form-field.svelte";
   import { Button } from "$lib/components/ui/button";
+  import { Input } from "$lib/components/ui/input";
   import { submitPeopleAction } from "./people-action-response";
   import type { PreflightReport } from "$lib/server/repository/year-bootstrap.repo";
 
@@ -173,18 +174,14 @@
   }
 </script>
 
-<Dialog.Root bind:open>
-  <Dialog.Content
-    class={PEOPLE_DIALOG_CONTENT}
-    onInteractOutside={guardWhilePending}
-    onEscapeKeydown={guardWhilePending}
-  >
-    <Dialog.Header>
-      <Dialog.Title class="text-lg font-semibold">New year</Dialog.Title>
-      <Dialog.Description class="text-sm text-muted-foreground">
-        Roll {sourceYearTitle} forward. Nothing is written until you confirm on the last step.
-      </Dialog.Description>
-    </Dialog.Header>
+<DialogShell
+  bind:open
+  title="New year"
+  description={`Roll ${sourceYearTitle} forward. Nothing is written until you confirm on the last step.`}
+  width="2xl"
+  onInteractOutside={guardWhilePending}
+  onEscapeKeydown={guardWhilePending}
+>
 
     {#if error}
       <p class="mt-3 rounded-lg border border-border bg-destructive/10 p-3 text-sm text-destructive">
@@ -202,24 +199,20 @@
     </div>
 
     {#if step === 1}
-      <div class="mt-4 grid gap-3">
-        <label class="grid gap-1">
-          <span class={FIELD_LABEL}>Year</span>
-          <input class="rounded-lg border border-border px-3 {FIELD_INPUT}" bind:value={targetYear} placeholder="2026" />
-        </label>
-        <label class="grid gap-1">
-          <span class={FIELD_LABEL}>Title</span>
-          <input class="rounded-lg border border-border px-3 {FIELD_INPUT}" bind:value={targetTitle} placeholder="2026/2027" />
-        </label>
-        <div class="grid gap-3 sm:grid-cols-2">
-          <label class="grid gap-1">
-            <span class={FIELD_LABEL}>Starts</span>
-            <input type="date" class="rounded-lg border border-border px-3 {FIELD_INPUT}" bind:value={startingDate} />
-          </label>
-          <label class="grid gap-1">
-            <span class={FIELD_LABEL}>Ends</span>
-            <input type="date" class="rounded-lg border border-border px-3 {FIELD_INPUT}" bind:value={endingDate} />
-          </label>
+      <div class="mt-4 grid gap-4">
+        <FormField label="Year" for="new-year-year" hint="The calendar year the session starts in.">
+          <Input id="new-year-year" bind:value={targetYear} placeholder="2026" />
+        </FormField>
+        <FormField label="Title" for="new-year-title" hint="How the year appears on reports.">
+          <Input id="new-year-title" bind:value={targetTitle} placeholder="2026/2027" />
+        </FormField>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <FormField label="Starts" for="new-year-start">
+            <Input id="new-year-start" type="date" bind:value={startingDate} />
+          </FormField>
+          <FormField label="Ends" for="new-year-end">
+            <Input id="new-year-end" type="date" bind:value={endingDate} />
+          </FormField>
         </div>
         <label class="flex items-start gap-2 text-sm">
           <input type="checkbox" class="mt-1" bind:checked={createUpperBasic} />
@@ -371,5 +364,4 @@
         </div>
       {/if}
     {/if}
-  </Dialog.Content>
-</Dialog.Root>
+</DialogShell>

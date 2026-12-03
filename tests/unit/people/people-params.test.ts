@@ -72,10 +72,13 @@ describe("parsePeopleParams — defaults", () => {
 });
 
 describe("parsePeopleParams — normalization", () => {
-  it("clears queries shorter than two characters and truncates at 100", () => {
-    expect(parse("q=a").q).toBe("");
+  it("keeps a single character, trims, and truncates at 100", () => {
+    // A live filter must narrow on the first keystroke. Discarding one-character queries made the
+    // server return an empty query, which cleared the box under the typist.
+    expect(parse("q=a").q).toBe("a");
     expect(parse("q=%20%20ab%20%20").q).toBe("ab");
     expect(parse(`q=${"x".repeat(150)}`).q).toHaveLength(100);
+    expect(parse("q=%20%20%20").q).toBe("");
   });
 
   it("clamps page and pageSize", () => {
@@ -121,12 +124,15 @@ describe("parsePeopleParams — normalization", () => {
   it("reads the pool's origin class, which is a different query key from the roster's", () => {
     // `fromClassId` means "where the pupil is now"; `classId` means "where they are". Sharing one key
     // would silently point the pool filter at the target year.
-    expect(parseTab("tab=students&fromClassId=7&fromSectionId=9", "students", false)).toMatchObject({
+    expect(parseTab("tab=students&fromClassId=7", "students", false)).toMatchObject({
       tab: "students",
       fromClassId: 7,
-      fromSectionId: 9,
     });
     expect(parseTab("tab=students&fromClassId=-7", "students", false).fromClassId).toBeNull();
+    // The pool has no section filter: it narrows by class across every section. An old link carrying
+    // `fromSectionId` is ignored rather than reintroducing a narrowing that does not exist.
+    expect(parseTab("tab=students&fromClassId=7&fromSectionId=9", "students", false))
+      .not.toHaveProperty("fromSectionId");
     // A roster key on the pool URL is ignored: the pool has no `classId`, so it cannot be smuggled in
     // to mean something else.
     expect(parseTab("tab=students&classId=7", "students", false)).not.toHaveProperty("classId");
@@ -186,11 +192,13 @@ describe("buildPeopleUrl", () => {
     expect(next).toBe("/people");
   });
 
-  it("clears queries shorter than the two-character search minimum", () => {
+  it("writes a single-character query, so live search narrows immediately", () => {
     const current = new URL("https://school.test/people?q=ada");
-    expect(buildPeopleUrl(current, { q: "a" })).toBe("/people");
-    expect(buildPeopleUrl(current, { q: "  a  " })).toBe("/people");
+    expect(buildPeopleUrl(current, { q: "a" })).toBe("/people?q=a");
+    expect(buildPeopleUrl(current, { q: "  a  " })).toBe("/people?q=a");
     expect(buildPeopleUrl(current, { q: "ab" })).toBe("/people?q=ab");
+    // Whitespace alone clears it rather than storing an empty-looking filter.
+    expect(buildPeopleUrl(current, { q: "   " })).toBe("/people");
   });
 
   it("preserves the onboarding hint while switching tabs", () => {

@@ -4,6 +4,7 @@ import {
   smStudents,
   users,
 } from "$lib/server/db/sms-schema";
+import { searchOrder } from "../people/search-rank";
 import { BaseRepository } from "./base.repo";
 import type {
   ParentDirectoryRow,
@@ -244,7 +245,19 @@ export class ParentRepository extends BaseRepository {
       .leftJoin(users, eq(users.id, smParents.userId))
       .leftJoin(duplicateEmails, eq(duplicateEmails.email, smParents.guardiansEmail))
       .where(where)
-      .orderBy(direction, asc(smParents.id))
+      // Ranked before sorted — a guardian whose name *starts* with the query outranks one that merely
+      // contains it. Same rule as the other tabs; see `search-rank.ts`.
+      .orderBy(
+        ...(q
+          ? searchOrder(
+              q,
+              { name: nameExpr, alsoMatch: [smParents.guardiansEmail, phoneExpr] },
+              nameExpr,
+              dir
+            )
+          : [direction]),
+        asc(smParents.id)
+      )
       .limit(pageSize)
       .offset((page - 1) * pageSize);
 

@@ -186,14 +186,14 @@ describe("claim pool query cost", () => {
     /**
      * Measured, and deliberately bounded so a regression shows up here rather than in production.
      *
-     * `loadPool` issues: years, enrolment counts, teachable classes, origin classes, the page query,
-     * the count query, and the origin join for the visible page. That is 7, all of them genuinely
-     * needed — the count is not derivable from the page, and the origin join cannot be folded into the
-     * page query without a second join that would multiply the count.
+     * `loadPool` now returns the **whole** pool so the tab can filter and page it in the browser —
+     * searching has to be live, and a server round trip per keystroke took the caret with it. That
+     * costs one page read per 200 pupils: years, enrolment counts, teachable classes, origin classes,
+     * then a page + count + origins trio for each chunk.
      *
-     * The guard that matters: these must not grow with the number of pupils. A per-row lookup would
-     * turn 7 into 7 + 50.
+     * 629 pupils is four chunks, so ~15 queries. The number that matters is the *shape*: it must grow
+     * with `pupils / 200`, never with `pupils`. A per-row lookup would put this in the hundreds.
      */
-    expect(count).toBeLessThanOrEqual(9);
+    expect(count).toBeLessThanOrEqual(20);
   }, 120_000);
 });

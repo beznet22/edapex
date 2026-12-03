@@ -1,6 +1,6 @@
 // /src/lib/server/repository/student.repo.ts
 
-import { and, asc, desc, eq, isNull, like, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, like, ne, or, sql, type SQL } from "drizzle-orm";
 import {
   infixRoles,
   smAssignSubjects,
@@ -16,7 +16,8 @@ import {
   studentRecords,
   users,
 } from "$lib/server/db/sms-schema";
-import { BaseRepository } from "./base.repo";
+import { searchOrder } from "../people/search-rank";
+import { BaseRepository, type MySQLDrizzleClient } from "./base.repo";
 import { hashPwd } from "$lib/server/helpers/utils";
 import type {
   SortDir,
@@ -431,7 +432,19 @@ export class StaffRepository extends BaseRepository {
           : sort === "status"
             ? sql<number>`${smStaffs.activeStatus}`
             : nameExpr;
-      const direction = dir === "desc" ? desc(sortExpr) : asc(sortExpr);
+      /**
+       * Ranked before sorted: a search for `chi` puts every name *starting* with it above the ones
+       * that merely contain it. Applying `dir` to the rank too would bury the prefix hits at the
+       * bottom of a descending list.
+       */
+      const order = q
+        ? searchOrder(
+            q,
+            { name: nameExpr, alsoMatch: [smStaffs.email, smStaffs.mobile] },
+            sortExpr,
+            dir
+          )
+        : [dir === "desc" ? desc(sortExpr) : asc(sortExpr)];
 
       const rowsPromise = this.db
         .select({
@@ -447,13 +460,14 @@ export class StaffRepository extends BaseRepository {
           designation: smDesignations.title,
           department: smHumanDepartments.name,
           linked: linkedExpr,
+          isAdministrator: sql<boolean>`COALESCE(${users.isAdministrator} = 'yes', 0)`,
         })
         .from(smStaffs)
         .leftJoin(users, eq(users.id, smStaffs.userId))
         .leftJoin(smDesignations, eq(smDesignations.id, smStaffs.designationId))
         .leftJoin(smHumanDepartments, eq(smHumanDepartments.id, smStaffs.departmentId))
         .where(where)
-        .orderBy(direction, asc(smStaffs.id))
+        .orderBy(...order, asc(smStaffs.id))
         .limit(pageSize)
         .offset((page - 1) * pageSize);
 
@@ -483,6 +497,8 @@ export class StaffRepository extends BaseRepository {
         linked: Number(row.linked) === 1,
         designation: row.designation,
         department: row.department,
+        // MySQL returns 1/0 for the comparison, so coerce rather than trusting the driver.
+        isAdministrator: Number(row.isAdministrator) === 1,
       }));
       const stats: StaffStats = {
         total: Number(statsRow?.total ?? 0),
@@ -518,7 +534,65 @@ export class StaffRepository extends BaseRepository {
       return classSection;
     }, "getStaffClassSection");
   }
-}
 
 // ✅ Singleton export — the only one you need
 // export const staffRepo = await StaffRepository.build();
+
+/**
+ * Grant or revoke the `users.is_administrator` flag.
+ *
+ * This is the **only** thing the "Make admin" button writes. Three signals grant admin — the flag, the
+ * `it`/`admin` designation, and the `Admin`/`Super admin` role — and the button deliberately touches
+ * only one of them, so it can add authority but never silently remove access someone holds by role or
+ * designation.
+ *
+ * Refuses to leave the school with no admin at all: if this flag is the last thing keeping anyone in,
+ * revoking it locks every administrator out of the UI with no way back in.
+ */
+async setAdministrator(params: {
+  staffId: number;
+  schoolId: number;
+  isAdmin: boolean;
+  /** Join the caller's transaction; without it this writes on its own connection. */
+  tx?: MySQLDrizzleClient;
+}): Promise<{ ok: true } | { ok: false; reason: "not-found" | "last-admin" }> {
+  return this.withErrorHandling(async () => {
+    const client = params.tx ?? this.db;
+    const [staff] = await client
+      .select({ userId: smStaffs.userId })
+      .from(smStaffs)
+      .where(and(eq(smStaffs.id, params.staffId), eq(smStaffs.schoolId, params.schoolId)))
+      .limit(1);
+
+    if (!staff) return { ok: false as const, reason: "not-found" as const };
+    // Only NULL means "no login". User id 1 is the school's Super admin — excluding it, as an earlier
+    // `userId > 1` did, would make the very first administrator unmanageable.
+    if (staff.userId === null) {
+      return { ok: false as const, reason: "not-found" as const };
+    }
+
+    if (!params.isAdmin) {
+      const [remaining] = await client
+        .select({ total: sql<number>`COUNT(*)` })
+        .from(users)
+        .where(
+          and(
+            eq(users.schoolId, params.schoolId),
+            eq(users.isAdministrator, "yes"),
+            ne(users.id, staff.userId)
+          )
+        );
+      if (Number(remaining?.total ?? 0) === 0) {
+        return { ok: false as const, reason: "last-admin" as const };
+      }
+    }
+
+    await client
+      .update(users)
+      .set({ isAdministrator: params.isAdmin ? "yes" : "no" })
+      .where(eq(users.id, staff.userId));
+
+    return { ok: true as const };
+  }, "setAdministrator");
+}
+}

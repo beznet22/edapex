@@ -32,9 +32,10 @@
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      const query = term.trim();
-      if (query.length >= 2) onSearch(query);
-      else if (query.length === 0) onSearch("");
+      // One character counts. The old two-character floor meant the first keystroke visibly did
+      // nothing, which reads as a broken input — it was only ever there to spare a submit-based
+      // search from noise.
+      onSearch(term.trim());
     }, 300);
   }
 </script>

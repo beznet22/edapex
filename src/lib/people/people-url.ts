@@ -24,7 +24,6 @@ const RESET_KEYS = [
   // Changing which class a pupil came from re-pages the pool from the start, exactly like a roster
   // class change re-pages the roster.
   "fromClassId",
-  "fromSectionId",
   "exam",
 ] as const;
 
@@ -42,7 +41,6 @@ export type PeopleUrlPatch = Partial<{
   sectionId: number | null;
   /** The claim pool's origin class — where a pupil is now, not where they are going. */
   fromClassId: number | null;
-  fromSectionId: number | null;
   exam: number | null;
   onboarding: boolean;
 }>;
@@ -58,8 +56,11 @@ export function buildPeopleUrl(current: URL, patch: PeopleUrlPatch): string {
 
   if (patch.tab !== undefined) apply("tab", patch.tab);
   if (patch.q !== undefined) {
+    // One character is kept. A live filter has to narrow on the first keystroke; dropping it meant
+    // `goto` wrote no `q` at all, the server returned an empty query, and the box was cleared under
+    // the typist — which reads as the page reloading.
     const query = patch.q.trim().slice(0, 100);
-    apply("q", query.length >= 2 ? query : null);
+    apply("q", query.length >= 1 ? query : null);
   }
   if (patch.status !== undefined) apply("status", patch.status === "all" ? null : patch.status);
   if (patch.sort !== undefined) apply("sort", patch.sort === "name" ? null : patch.sort);
@@ -79,9 +80,6 @@ export function buildPeopleUrl(current: URL, patch: PeopleUrlPatch): string {
   }
   if (patch.fromClassId !== undefined) {
     apply("fromClassId", patch.fromClassId === null ? null : String(patch.fromClassId));
-  }
-  if (patch.fromSectionId !== undefined) {
-    apply("fromSectionId", patch.fromSectionId === null ? null : String(patch.fromSectionId));
   }
   if (patch.exam !== undefined) apply("exam", patch.exam === null ? null : String(patch.exam));
   if (patch.onboarding !== undefined) apply("onboarding", patch.onboarding ? "1" : null);

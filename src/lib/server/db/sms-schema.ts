@@ -8095,6 +8095,19 @@ export const smStudentIdCards = mysqlTable("sm_student_id_cards", {
 export const smStudentPromotions = mysqlTable("sm_student_promotions", {
   id: int().autoincrement().primaryKey().notNull(),
   resultStatus: varchar("result_status", { length: 10 }).default(sql`NULL`),
+  /**
+   * The teacher who claimed or transferred this pupil — `sm_staffs.id`, not `users.id`.
+   *
+   * A claim is instant and silent: the pupil leaves the pool and appears on the claimer's roster with
+   * no trace of who did it. This column is that trace, and it is what lets an admin settle a dispute
+   * over a pupil claimed by the wrong teacher.
+   *
+   * Nullable with no foreign key: historical rows have no actor, and a FK would block deleting a staff
+   * record that a promotion still references.
+   *
+   * DDL lives in `scripts/sql/2026_12_07_promotion_actor.sql`.
+   */
+  teacherId: int("teacher_id").default(sql`NULL`),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow(),
   previousClassId: int("previous_class_id")

@@ -10,6 +10,17 @@ import type {
   PoolRow,
 } from "$lib/server/people/people-types";
 
+/** One entry per class, not per class/section pair. */
+function dedupeClasses(
+  rows: readonly { classId: number; className: string | null }[]
+): { classId: number; className: string | null }[] {
+  const seen = new Map<number, { classId: number; className: string | null }>();
+  for (const row of rows) {
+    if (!seen.has(row.classId)) seen.set(row.classId, { classId: row.classId, className: row.className });
+  }
+  return [...seen.values()].sort((a, b) => (a.className ?? "").localeCompare(b.className ?? ""));
+}
+
 /**
  * Build the claim pool for the Students tab.
  *
@@ -39,10 +50,11 @@ export async function loadPool(
 
   const blockedBase = {
     rows: [] as PoolRow[],
-    total: 0,
-    page: filters.page,
+    used: 0,
+    claimed: [],
+    claimedClasses: [],
     pageSize: filters.pageSize,
-    fromClasses: [] as ClassOption[],
+    fromClasses: [] as { classId: number; className: string | null }[],
     fromSelected: null,
     teachable: [],
     years: null,
@@ -77,7 +89,12 @@ export async function loadPool(
 
   const [teachable, fromClasses] = await Promise.all([
     service.teachableClasses({ staffId, schoolId, academicId: target.id, isAdmin }),
-    service.listClassSections({ schoolId, academicId: source.id }),
+    // Deduped to one entry per **class**. `listClassSections` returns a row per class/section pair,
+    // and a picker listing "LOWER BASIC 2A" and "LOWER BASIC 2B" separately would imply the pool can
+    // be narrowed by section, which it deliberately cannot.
+    service
+      .listClassSections({ schoolId, academicId: source.id })
+      .then((rows) => dedupeClasses(rows)),
   ]);
 
   // A teacher who teaches nothing cannot claim — say so rather than showing an empty list.
@@ -93,30 +110,89 @@ export async function loadPool(
     };
   }
 
-  const page = await service.listPool({
+  /**
+   * The **whole** pool, unpaged and unfiltered.
+   *
+   * Searching and paging happen in the browser. A live filter cannot round-trip: `goto` re-runs this
+   * load, SvelteKit re-renders the tab, and the caret leaves the input mid-word. At ~630 rows the
+   * payload is trivial (four short fields per row), and the server keeps its query cost constant
+   * instead of one query per keystroke.
+   *
+   * `pageSize` is capped by `listPool` at 200, so ask for everything in one page.
+   */
+  const all = await service.listPool({
     schoolId,
     targetAcademicId: target.id,
     sourceAcademicId: source.id,
-    search: filters.q,
-    fromClassId: filters.fromClassId,
-    fromSectionId: filters.fromSectionId,
-    page: filters.page,
-    pageSize: filters.pageSize,
+    page: 1,
+    pageSize: 200,
   });
 
+  // `listPool` caps a page at 200; read the remainder so a large pool is complete rather than
+  // silently truncated at 200 while `total` claims more.
+  const rows = [...all.rows];
+  for (let pageNo = 2; rows.length < all.total; pageNo += 1) {
+    const next = await service.listPool({
+      schoolId,
+      targetAcademicId: target.id,
+      sourceAcademicId: source.id,
+      page: pageNo,
+      pageSize: 200,
+    });
+    if (next.rows.length === 0) break;
+    rows.push(...next.rows);
+  }
+
+  /**
+   * The Claimed view's rows.
+   *
+   * Loaded alongside the pool rather than on demand: it is one query on the same 630-ish rows, and a
+   * second round trip when the teacher flips the switch would be felt. `promoted_by` is what makes a
+   * dispute resolvable, so it is always fetched.
+   */
+  const claimedPage = await service.listClaimed({
+    schoolId,
+    targetAcademicId: target.id,
+    page: 1,
+    pageSize: 200,
+  });
+  const claimed = [...claimedPage.rows];
+  for (let pageNo = 2; claimed.length < claimedPage.total; pageNo += 1) {
+    const next = await service.listClaimed({
+      schoolId,
+      targetAcademicId: target.id,
+      page: pageNo,
+      pageSize: 200,
+    });
+    if (next.rows.length === 0) break;
+    claimed.push(...next.rows);
+  }
+
+  /**
+   * Class options for the **Claimed** view, from the target year.
+   *
+   * `fromClasses` describes the source year, and class ids are per-year: `CRECHE` is id 12 in
+   * 2025/2026 and 757 in 2026/2027. Reusing the source list meant the claimed filter compared a
+   * source id against a target id and matched nothing — the view was permanently empty.
+   */
+  const claimedClasses = dedupeClasses(
+    await service.listClassSections({ schoolId, academicId: target.id })
+  );
+
   const fromSelected =
-    filters.fromClassId !== null && filters.fromSectionId !== null
-      ? (fromClasses.find(
-          (option) =>
-            option.classId === filters.fromClassId && option.sectionId === filters.fromSectionId
-        ) ?? null)
-      : null;
+    filters.fromClassId === null
+      ? null
+      : (fromClasses.find((option) => option.classId === filters.fromClassId) ??
+        claimedClasses.find((option) => option.classId === filters.fromClassId) ??
+        null);
 
   return {
-    rows: page.rows,
-    total: page.total,
-    page: filters.page,
+    // Every claimable row. The tab filters and pages this locally.
+    rows,
+    used: rows.length,
     pageSize: filters.pageSize,
+    claimed,
+    claimedClasses,
     fromClasses,
     fromSelected,
     teachable,

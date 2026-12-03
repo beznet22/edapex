@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, like, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
 import type { ScopedRepositoryProvider } from "../mastra/scoped-repository";
 import type { MySQLDrizzleClient } from "../repository/base.repo";
 import {
@@ -6,6 +6,7 @@ import {
   smClassSections,
   smSections,
   smAcademicYears,
+  smStaffs,
   smStudentPromotions,
   smStudents,
   studentRecords,
@@ -54,9 +55,14 @@ export interface PoolQuery {
   sourceAcademicId: number | null;
   /** Free text over name and admission number. */
   search?: string;
-  /** Narrow to pupils coming from one class/section. */
+  /**
+   * Narrow to pupils coming from one **class**, across every section.
+   *
+   * Deliberately not section-scoped: a teacher holding `LOWER BASIC 2A` is looking for the whole of
+   * last year's `LOWER BASIC 2`, because 2A pupils may have been in 2B and the physical register only
+   * tells them the class. Claiming still targets a specific section.
+   */
   fromClassId?: number | null;
-  fromSectionId?: number | null;
   page?: number;
   pageSize?: number;
   /**
@@ -71,6 +77,25 @@ export interface PoolQuery {
 
 export interface PoolPage {
   rows: PoolRow[];
+  total: number;
+}
+
+/** A pupil already enrolled in the target year, and who put them there. */
+export interface ClaimedRow {
+  studentId: number;
+  fullName: string;
+  admissionNo: number | null;
+  classId: number | null;
+  sectionId: number | null;
+  className: string | null;
+  sectionName: string | null;
+  /** The teacher's display name, or null when the enrolment predates the actor column. */
+  promotedBy: string | null;
+  promotedById: number | null;
+}
+
+export interface ClaimedPage {
+  rows: ClaimedRow[];
   total: number;
 }
 
@@ -149,7 +174,9 @@ export class ClaimService {
         )`
       );
 
-      if (query.fromClassId != null && query.fromSectionId != null) {
+      if (query.fromClassId != null) {
+        // Class only, every section. A section-scoped pool would hide pupils the teacher is looking
+        // for: last year's 2A and 2B are one class to the person holding the register.
         conditions.push(
           sql`EXISTS (
             SELECT 1 FROM student_records c
@@ -157,18 +184,40 @@ export class ClaimService {
                AND c.academic_id = ${query.sourceAcademicId}
                AND c.is_default = 1
                AND c.class_id = ${query.fromClassId}
-               AND c.section_id = ${query.fromSectionId}
           )`
         );
       }
     }
 
-    const search = (query.search ?? "").trim();
-    if (search.length >= 2) {
-      const pattern = `%${search}%`;
-      conditions.push(
-        or(like(smStudents.fullName, pattern), like(smStudents.admissionNo, pattern)) as never
-      );
+    /**
+     * Token search: every whitespace-separated term must match somewhere.
+     *
+     * `ED AAR` finds `EDOKA AARON`, and `1044` finds admission 1044. Token AND rather than a single
+     * substring: the register lists names in varying order, so `OYARE EDOKA` and `EDOKA OYARE` are
+     * the same child and a whole-string `LIKE` would match only one of them.
+     *
+     * One character still searches — a clerk typing `A` expects the list to narrow as they type, and
+     * refusing until two characters makes the box feel broken. The cost is a leading-wildcard scan on
+     * 900 rows, which is immaterial.
+     */
+    const terms = (query.search ?? "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 5);
+
+    for (const term of terms) {
+      const pattern = `%${term}%`;
+      // Admission numbers are ints, so compare as text. Only for numeric terms — `CAST(NULL AS CHAR)`
+      // is NULL and would never match anyway, but building the clause only when it can match keeps
+      // the generated SQL readable.
+      const clause = /^\d+$/.test(term)
+        ? or(
+            like(smStudents.fullName, pattern),
+            sql`CAST(${smStudents.admissionNo} AS CHAR) LIKE ${pattern}`
+          )
+        : like(smStudents.fullName, pattern);
+      conditions.push(clause as never);
     }
 
     const where = and(...conditions);
@@ -287,6 +336,8 @@ export class ClaimService {
     sectionId: number;
     targetAcademicId: number;
     sourceAcademicId: number;
+    /** The teacher claiming — `sm_staffs.id`. Recorded on the promotion row. */
+    teacherId?: number | null;
     /** Join an outer transaction instead of opening one. */
     tx?: MySQLDrizzleClient;
   }): Promise<{ ok: true }> {
@@ -315,6 +366,7 @@ export class ClaimService {
       sessionId: params.targetAcademicId,
       fromAcademicId: params.sourceAcademicId,
       resultStatus: "PROMOTED",
+      teacherId: params.teacherId ?? null,
       // Threaded through deliberately. `promoteStudent` opens and **commits its own transaction**
       // when `tx` is absent, so a caller wrapping this in `db.transaction` would still see the claim
       // committed after a rollback. Passing it keeps the claim inside the caller's transaction.
@@ -428,6 +480,136 @@ export class ClaimService {
   }): Promise<PoolRow[]> {
     const page = await this.listPool({ ...params, pageSize: 2000 });
     return page.rows;
+  }
+
+  /**
+   * Pupils already enrolled in the target year — the "Claimed" view.
+   *
+   * This is the counterpart the pool never had. A claim is silent: the pupil leaves the unclaimed list
+   * and appears on the claimer's roster, and a teacher whose pupil was taken by mistake sees only an
+   * absence. This answers *where did they go, and who did it*.
+   *
+   * Visible to every teacher, not just admins, because the person who notices the mistake is the one
+   * whose register is short — waiting for an admin to look would mean the error survives to term.
+   */
+  async listClaimed(params: {
+    schoolId: number;
+    targetAcademicId: number;
+    /** Optional: narrow to one class in the target year. */
+    classId?: number | null;
+    page?: number;
+    pageSize?: number;
+    /** Read inside the caller's transaction — a claim that has not committed is invisible without it. */
+    tx?: MySQLDrizzleClient;
+  }): Promise<ClaimedPage> {
+    const client = params.tx ?? this.db;
+    const page = Math.max(1, params.page ?? 1);
+    const pageSize = Math.min(200, Math.max(1, params.pageSize ?? 50));
+
+    const conditions = [
+      eq(smStudents.schoolId, params.schoolId),
+      eq(smStudents.activeStatus, 1),
+      eq(studentRecords.academicId, params.targetAcademicId),
+      eq(studentRecords.isDefault, 1),
+    ];
+    if (params.classId != null) conditions.push(eq(studentRecords.classId, params.classId));
+
+    const where = and(...conditions);
+
+    const [rows, counted] = await Promise.all([
+      client
+        .select({
+          studentId: smStudents.id,
+          fullName: smStudents.fullName,
+          admissionNo: smStudents.admissionNo,
+          classId: studentRecords.classId,
+          sectionId: studentRecords.sectionId,
+          className: smClasses.className,
+          sectionName: smSections.sectionName,
+          teacherId: smStudentPromotions.teacherId,
+          teacherName: smStaffs.fullName,
+        })
+        .from(studentRecords)
+        .innerJoin(smStudents, eq(smStudents.id, studentRecords.studentId))
+        .leftJoin(smClasses, eq(smClasses.id, studentRecords.classId))
+        .leftJoin(smSections, eq(smSections.id, studentRecords.sectionId))
+        /**
+         * LEFT JOIN **only the claim row** — the one that put the pupil into this year.
+         *
+         * Joining on `current_session_id` alone multiplies the result: a transfer also writes a row
+         * for the same year, so a pupil who was moved appeared twice. `promoteStudent` records
+         * `PASSED`/`REPEATED`, and a claim records `PROMOTED`; a `MOVED` row is the correction, not
+         * the claim, so it is excluded here.
+         *
+         * LEFT rather than INNER: a pupil enrolled by the year bootstrap or an AI tool has no claim
+         * row at all, and hiding them would make the view lie about who is in the year.
+         */
+        .leftJoin(
+          smStudentPromotions,
+          and(
+            eq(smStudentPromotions.studentId, smStudents.id),
+            eq(smStudentPromotions.currentSessionId, params.targetAcademicId),
+            ne(smStudentPromotions.resultStatus, "MOVED")
+          )
+        )
+        .leftJoin(smStaffs, eq(smStaffs.id, smStudentPromotions.teacherId))
+        .where(where)
+        .orderBy(asc(smStudents.fullName))
+        .limit(pageSize)
+        .offset((page - 1) * pageSize),
+      client
+        .select({ total: sql<number>`COUNT(*)` })
+        .from(studentRecords)
+        .innerJoin(smStudents, eq(smStudents.id, studentRecords.studentId))
+        .where(where),
+    ]);
+
+    return {
+      rows: rows.map((row) => ({
+        studentId: row.studentId,
+        fullName: row.fullName ?? "",
+        admissionNo: row.admissionNo ?? null,
+        classId: row.classId ?? null,
+        sectionId: row.sectionId ?? null,
+        className: row.className ?? null,
+        sectionName: row.sectionName ?? null,
+        promotedBy: row.teacherName ?? null,
+        promotedById: row.teacherId ?? null,
+      })),
+      total: Number(counted[0]?.total ?? 0),
+    };
+  }
+
+  /**
+   * Move an already-claimed pupil into a different class in the same year.
+   *
+   * **Not demote-then-promote.** That sequence would delete the promotion row (losing `promoted_by`,
+   * the only evidence of who made the original claim), write two false history entries reading as if
+   * the pupil left and returned, and briefly unenrol them so any teacher could claim them again. This
+   * does the same four effects in one transaction and keeps the history honest.
+   *
+   * Roll number and chat groups are reassigned, not inherited: carrying the old class's roll into a
+   * new class collides with a pupil already holding it, and leaving the groups stale means the pupil
+   * keeps receiving their old class's messages and misses their new one's.
+   */
+  async transfer(params: {
+    studentId: number;
+    classId: number;
+    sectionId: number;
+    targetAcademicId: number;
+    /** The teacher making the move — recorded as the promotion actor. */
+    teacherId?: number | null;
+    /** Join the caller's transaction, so a just-made claim is visible. */
+    tx?: MySQLDrizzleClient;
+  }): Promise<{ ok: true; from: { classId: number | null; sectionId: number | null } }> {
+    return this.students.transferEnrollment({
+      studentId: params.studentId,
+      classId: params.classId,
+      sectionId: params.sectionId,
+      academicId: params.targetAcademicId,
+      teacherId: params.teacherId ?? null,
+      tx: params.tx,
+    });
   }
 
   /**

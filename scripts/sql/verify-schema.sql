@@ -114,6 +114,17 @@ FROM (
          WHERE TABLE_SCHEMA = DATABASE()
            AND TABLE_NAME   = 'sm_admission_counters'
       )
+
+    UNION ALL
+    -- Claim audit: names the teacher who claimed or transferred a pupil, so a disputed move can be
+    -- traced. Required by: 2026_12_07_promotion_actor.sql
+    SELECT 'claim audit', 'sm_student_promotions.teacher_id',
+      EXISTS (
+        SELECT 1 FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE()
+           AND TABLE_NAME   = 'sm_student_promotions'
+           AND COLUMN_NAME  = 'teacher_id'
+      )
   ) capability_checks
 
   UNION ALL
@@ -133,6 +144,7 @@ FROM (
     UNION ALL SELECT '2026_12_04_enrollment_uniqueness'
     UNION ALL SELECT '2026_12_05_admission_number_unique'
     UNION ALL SELECT '2026_12_06_admission_counter'
+    UNION ALL SELECT '2026_12_07_promotion_actor'
   ) expected
   LEFT JOIN migrations m ON m.migration = expected.migration
 

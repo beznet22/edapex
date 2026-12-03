@@ -15,6 +15,7 @@ import {
 } from "./people-action-context";
 import { ClaimService, AlreadyClaimedError } from "$lib/server/promotions/claim.service";
 import { isAdminOrIt } from "$lib/server/people/people-access";
+import { log } from "$lib/server/audit-log";
 import { pickSourceYear, resolveTargetYear } from "$lib/promotions/year-target";
 
 import type { AuthUser } from "$lib/types/auth-types";
@@ -261,4 +262,124 @@ export async function claimStudentAction(
     }
     return { ok: false, status: 500, error: "Could not claim that pupil" };
   }
+}
+
+/**
+ * Move a pupil who has already been claimed into a different class.
+ *
+ * **Deliberately permissive about ownership.** The system has no way to prove which teacher a pupil
+ * belongs to — there is no assignment of pupils to staff, only of staff to subjects. Asking it to
+ * guess would block the person who is right and let the system defend a mistake.
+ *
+ * So: any teacher may transfer **into a class they teach**, and an admin anywhere. A wrong transfer is
+ * reversible by the same action; a teacher whose pupil was taken can simply take them back. What makes
+ * that safe is `promoted_by`: every claim and transfer names its actor, so a disputed move can be
+ * traced and settled by a person.
+ *
+ * What is *not* allowed is moving a pupil out into nothing — that is unassigning, which belongs to the
+ * leftovers audit, not to a teacher.
+ */
+export async function transferStudentAction(
+  user: AuthUser | null | undefined,
+  form: FormData
+): Promise<ActionResult> {
+  const context = await requireStaff(user);
+  if (!context) return { ok: false, status: 403, error: "Not permitted" };
+
+  const studentId = formNumber(form, "studentId");
+  const classId = formNumber(form, "classId");
+  const sectionId = formNumber(form, "sectionId");
+  if (!studentId || !classId || !sectionId) {
+    return { ok: false, status: 400, error: "Pick a pupil and a class" };
+  }
+
+  const service = new ClaimService(context.provider);
+  const staffId = user?.staffId ?? null;
+  const isAdmin = isAdminOrIt(user);
+
+  const years = await service.listAcademicYears(context.schoolId);
+  const target = resolveTargetYear(years);
+  if (!target.ok) {
+    return { ok: false, status: 400, error: "The active year is not ready" };
+  }
+
+  // Same rule as claiming: only into a class you actually teach, unless you are an admin.
+  const teachable = await service.teachableClasses({
+    staffId,
+    schoolId: context.schoolId,
+    academicId: target.year.id,
+    isAdmin,
+  });
+  const allowed = teachable.some(
+    (option) => option.classId === classId && option.sectionId === sectionId
+  );
+  if (!allowed) {
+    return { ok: false, status: 403, error: "You do not teach that class" };
+  }
+
+  try {
+    await service.transfer({
+      studentId,
+      classId,
+      sectionId,
+      targetAcademicId: target.year.id,
+      teacherId: staffId,
+    });
+    return { ok: true };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("no enrolment")) {
+      return { ok: false, status: 409, error: "That pupil is not enrolled in the current year" };
+    }
+    return { ok: false, status: 500, error: "Could not move that pupil" };
+  }
+}
+
+/**
+ * Grant or revoke administrator rights for one staff member.
+ *
+ * Admin-only, and never on yourself: a lone admin who demotes themselves has no route back through the
+ * UI, which is why `setAdministrator` also refuses to remove the last flag holder.
+ */
+export async function setStaffAdminAction(
+  user: AuthUser | null | undefined,
+  form: FormData
+): Promise<ActionResult> {
+  const context = await requireManager(user);
+  if (!context) return { ok: false, status: 403, error: "Only an administrator can change this" };
+
+  const staffId = formNumber(form, "staffId");
+  const makeAdmin = formString(form, "isAdmin") === "true";
+  if (!staffId) return { ok: false, status: 400, error: "Pick a staff member" };
+
+  // Demoting yourself locks you out with no way back; ask another admin.
+  if (!makeAdmin && user?.staffId === staffId) {
+    return { ok: false, status: 400, error: "You cannot remove your own admin rights" };
+  }
+
+  const staffRepo = context.provider.getRepo(StaffRepository);
+  const result = await staffRepo.setAdministrator({
+    staffId,
+    schoolId: context.schoolId,
+    isAdmin: makeAdmin,
+  });
+
+  if (!result.ok) {
+    if (result.reason === "last-admin") {
+      return { ok: false, status: 409, error: "This is the last administrator — promote someone else first" };
+    }
+    return { ok: false, status: 404, error: "That staff member no longer exists" };
+  }
+
+  await log({
+    schoolId: context.schoolId,
+    actorStaffId: user?.staffId ?? 0,
+    action: "update",
+    entityType: "staff",
+    entityId: staffId,
+    before: { isAdministrator: !makeAdmin },
+    after: { isAdministrator: makeAdmin },
+  });
+
+  return { ok: true };
 }

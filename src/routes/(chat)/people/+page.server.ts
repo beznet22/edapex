@@ -5,6 +5,8 @@ import {
   claimStudentAction,
   createStaffAction,
   deactivateStaffAction,
+  setStaffAdminAction,
+  transferStudentAction,
   updateParentContactAction,
   updateStaffAction,
 } from "./people-actions";
@@ -51,6 +53,21 @@ export const actions: Actions = {
    */
   claimStudent: async ({ request, locals }) => {
     const result = await claimStudentAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true };
+  },
+  /**
+   * Move an already-claimed pupil. Teacher-gated like claiming, not `requireManager` — correcting a
+   * colleague's mistake is the whole point, and waiting for an admin would let the error reach term.
+   */
+  /** Grant or revoke admin. Admin-only; see `setStaffAdminAction` for the guards. */
+  setStaffAdmin: async ({ request, locals }) => {
+    const result = await setStaffAdminAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true };
+  },
+  transferStudent: async ({ request, locals }) => {
+    const result = await transferStudentAction(locals.user, await request.formData());
     if (!result.ok) return actionFailure(result);
     return { success: true };
   },

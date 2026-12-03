@@ -42,6 +42,13 @@ export type StaffDirectoryRow = {
   linked: boolean;
   designation: string | null;
   department: string | null;
+  /**
+   * Whether `users.is_administrator` is set.
+   *
+   * Only one of the three admin signals — see `isAdminOrIt`. The button reflects this flag alone,
+   * because this flag is all it writes.
+   */
+  isAdministrator: boolean;
 };
 
 export type StaffStats = {
@@ -213,9 +220,12 @@ export type PoolFilters = {
   dir: SortDir;
   page: number;
   pageSize: number;
-  /** Filter the pool by the class pupils are coming *from*, not by where they are going. */
+  /**
+   * Filter the pool by the class pupils are coming *from*, not by where they are going.
+   *
+   * Class only, no section: last year's 2A and 2B are one class to a teacher holding the register.
+   */
   fromClassId: number | null;
-  fromSectionId: number | null;
   onboarding: boolean;
 };
 
@@ -289,13 +299,34 @@ export type PeoplePageData = {
    * is the whole point of this tab.
    */
   pool?: {
+    /**
+     * **Every** claimable row, not a page.
+     *
+     * The tab filters and pages this in the browser: a live search cannot round-trip without the
+     * input losing focus, and ~630 rows of four short fields is a small payload.
+     */
     rows: PoolRow[];
-    total: number;
-    page: number;
+    /** `rows.length`, so the client does not have to recount. */
+    used: number;
+    /**
+     * Every pupil already enrolled in the target year, with who claimed them.
+     *
+     * The counterpart the pool never had: a claim is silent, so a teacher whose pupil was taken by
+     * mistake sees only an absence. All teachers see this, not just admins — the person who notices
+     * is the one whose register is short.
+     */
+    claimed: ClaimedRow[];
+    /**
+     * Class options for the Claimed view, from the **target** year.
+     *
+     * Separate from `fromClasses` because class ids are per-year: `CRECHE` is id 12 in 2025/2026 and
+     * 757 in 2026/2027. Filtering claimed pupils against source-year ids matched nothing.
+     */
+    claimedClasses: { classId: number; className: string | null }[];
     pageSize: number;
-    /** Classes pupils are coming *from*, for the filter menu. */
-    fromClasses: ClassOption[];
-    fromSelected: ClassOption | null;
+    /** Classes pupils are coming *from*, one entry per class — not per section. */
+    fromClasses: { classId: number; className: string | null }[];
+    fromSelected: { classId: number; className: string | null } | null;
     /** Classes this teacher may claim into. One entry means the picker is skipped. */
     teachable: { classId: number; sectionId: number; className: string | null; sectionName: string | null }[];
     /** The years the pool spans. Absent when either is unresolvable. */
@@ -303,6 +334,20 @@ export type PeoplePageData = {
     /** Populated when the pool cannot be shown — missing year, no structure, closed window. */
     blocked: string | null;
   };
+};
+
+/** One pupil already enrolled in the target year, and who put them there. */
+export type ClaimedRow = {
+  studentId: number;
+  fullName: string;
+  admissionNo: number | null;
+  classId: number | null;
+  sectionId: number | null;
+  className: string | null;
+  sectionName: string | null;
+  /** The teacher's display name, or null when the enrolment predates the actor column. */
+  promotedBy: string | null;
+  promotedById: number | null;
 };
 
 /** One claimable pupil, as the pool table renders them. */

@@ -26,6 +26,7 @@ import {
   chatGroupUsers,
   smAcademicYears,
 } from "$lib/server/db/sms-schema";
+import { searchOrder, searchRank } from "../people/search-rank";
 import { BaseRepository } from "./base.repo";
 import { DbError } from "$lib/server/helpers/errors";
 import type { Attendance } from "$lib/schema/result-input";
@@ -54,6 +55,24 @@ export class PromotionSourceRecordMissingError extends DbError {
     super(
       `Student ${studentId} has no current enrollment record for academic year ${academicId}. ` +
         `Promoting would create a second current record, so the promotion was refused.`
+    );
+  }
+}
+
+/**
+ * Asked to move a pupil who holds no enrolment in that year.
+ *
+ * Carries a readable message rather than being wrapped into `DbInternalError`, because the caller shows
+ * it: either the year is wrong or the pupil was never enrolled, and both need a human decision. Same
+ * reasoning as `PromotionSourceRecordMissingError`.
+ */
+export class TransferTargetNotEnrolledError extends DbError {
+  constructor(
+    readonly studentId: number,
+    readonly academicId: number
+  ) {
+    super(
+      `Student ${studentId} has no enrolment in academic year ${academicId}, so there is nothing to transfer.`
     );
   }
 }
@@ -471,7 +490,19 @@ export class StudentRepository extends BaseRepository {
         .leftJoin(smClasses, eq(smClasses.id, studentRecords.classId))
         .leftJoin(smSections, eq(smSections.id, studentRecords.sectionId))
         .where(where)
-        .orderBy(direction, asc(smStudents.id))
+        // Ranked before sorted — `chi` puts names starting CHI above ones containing it. Same rule
+        // as the other tabs; see `search-rank.ts`.
+        .orderBy(
+          ...(q
+            ? searchOrder(
+                q,
+                { name: nameExpr, alsoMatch: [smStudents.admissionNo] },
+                nameExpr,
+                dir
+              )
+            : [direction]),
+          asc(smStudents.id)
+        )
         .limit(pageSize)
         .offset((page - 1) * pageSize);
 
@@ -677,7 +708,12 @@ export class StudentRepository extends BaseRepository {
             )
           )
         )
-        .orderBy(asc(smStudents.fullName))
+        // A picker, not a table: ranking matters more here than anywhere, because the list is capped
+        // and a substring match would push the exact prefix hit off the end.
+        .orderBy(
+          sql`${searchRank(q, { name: smStudents.fullName, alsoMatch: [smStudents.admissionNo] })} ASC`,
+          asc(smStudents.fullName)
+        )
         .limit(limit);
     }, "searchStudentsForSibling");
   }
@@ -1104,6 +1140,175 @@ export class StudentRepository extends BaseRepository {
     }, "demoteStudent");
   }
 
+  /**
+   * Move an already-enrolled pupil to a different class **within the same academic year**.
+   *
+   * For correcting a claim made by the wrong teacher. Deliberately not `demoteStudent` followed by
+   * `promoteStudent`:
+   *
+   *   - demote **deletes** the promotion row, destroying the `teacher_id` that records who claimed
+   *     the pupil — the only evidence an admin has when resolving the dispute;
+   *   - the pair writes two false history entries, reading as if the pupil left and returned;
+   *   - between the two calls the pupil holds no enrolment, so they reappear in the claim pool for
+   *     anyone to take.
+   *
+   * The roll number is reassigned rather than carried over: inheriting the old class's roll gives two
+   * pupils the same number in the destination. Chat groups are migrated, matching `promoteStudent`,
+   * or the pupil keeps their old class's messages and misses their new one's.
+   */
+  async transferEnrollment(params: {
+    studentId: number;
+    classId: number;
+    sectionId: number;
+    academicId: number;
+    teacherId?: number | null;
+    /**
+     * Join the caller's transaction.
+     *
+     * Without it this opens a second connection, which cannot see a claim that has not committed yet —
+     * so transferring immediately after claiming reports "no enrolment" for a pupil the caller is
+     * looking at. Same contract as `promoteStudent` and `demoteStudent`.
+     */
+    tx?: MySQLDrizzleClient;
+  }): Promise<{ ok: true; from: { classId: number | null; sectionId: number | null } }> {
+    return this.withErrorHandling(async () => {
+      const { studentId, classId, sectionId, academicId, teacherId = null } = params;
+
+      const run = async (tx: MySQLDrizzleClient) => {
+        const [record] = await tx
+          .select({
+            id: studentRecords.id,
+            classId: studentRecords.classId,
+            sectionId: studentRecords.sectionId,
+          })
+          .from(studentRecords)
+          .where(
+            and(
+              eq(studentRecords.studentId, studentId),
+              eq(studentRecords.academicId, academicId),
+              eq(studentRecords.isDefault, 1)
+            )
+          )
+          .limit(1);
+
+        // Nothing to move: the caller has the wrong year, or the pupil is not enrolled. Both need a
+        // human decision, so fail loudly rather than silently doing nothing.
+        if (!record) {
+          throw new TransferTargetNotEnrolledError(studentId, academicId);
+        }
+
+        // Already there: a no-op rather than a pointless history entry.
+        if (record.classId === classId && record.sectionId === sectionId) {
+          return { ok: true as const, from: { classId: record.classId, sectionId: record.sectionId } };
+        }
+
+        const [student] = await tx
+          .select({
+            id: smStudents.id,
+            fullName: smStudents.fullName,
+            userId: smStudents.userId,
+            rollNo: smStudents.rollNo,
+            admissionNo: smStudents.admissionNo,
+            schoolId: smStudents.schoolId,
+          })
+          .from(smStudents)
+          .where(eq(smStudents.id, studentId))
+          .limit(1);
+        if (!student) throw new Error("STUDENT_NOT_FOUND");
+
+        const rollNo = await this.getNextRollNo(classId, sectionId, academicId, tx);
+
+        await tx
+          .update(studentRecords)
+          .set({ classId, sectionId, rollNo: String(rollNo) })
+          .where(eq(studentRecords.id, record.id));
+
+        await tx
+          .update(smStudents)
+          .set({ classId, sectionId, rollNo })
+          .where(eq(smStudents.id, studentId));
+
+        // A promotion row of its own, so the move is visible in history and names the actor. Both
+        // class ids are in the same year — this is a correction, not a promotion.
+        await tx.insert(smStudentPromotions).values({
+          studentId,
+          previousClassId: record.classId,
+          previousSectionId: record.sectionId,
+          previousSessionId: academicId,
+          currentClassId: classId,
+          currentSectionId: sectionId,
+          currentSessionId: academicId,
+          // `previous_roll_number` / `current_roll_number` are INT, unlike
+          // `student_records.roll_no` which is a varchar.
+          previousRollNumber: student.rollNo ?? null,
+          currentRollNumber: rollNo,
+          // `result_status` is VARCHAR(10) and "TRANSFERRED" is 11 characters — it would be silently
+          // truncated or rejected depending on sql_mode. "MOVED" fits and says what happened.
+          resultStatus: "MOVED",
+          studentInfo: JSON.stringify(student),
+          admissionNumber: student.admissionNo,
+          schoolId: student.schoolId,
+          academicId,
+          teacherId,
+        });
+
+        // Chat groups follow the pupil, exactly as `promoteStudent` does it.
+        if (student.userId) {
+          const oldGroups = await tx
+            .select({ id: chatGroups.id })
+            .from(chatGroups)
+            .where(
+              and(
+                eq(chatGroups.classId, record.classId ?? 0),
+                eq(chatGroups.sectionId, record.sectionId ?? 0),
+                eq(chatGroups.academicId, academicId)
+              )
+            );
+
+          if (oldGroups.length > 0) {
+            await tx.delete(chatGroupUsers).where(
+              and(
+                inArray(
+                  chatGroupUsers.groupId,
+                  oldGroups.map((group) => group.id)
+                ),
+                eq(chatGroupUsers.userId, student.userId)
+              )
+            );
+          }
+
+          const newGroups = await tx
+            .select({ id: chatGroups.id })
+            .from(chatGroups)
+            .where(
+              and(
+                eq(chatGroups.classId, classId),
+                eq(chatGroups.sectionId, sectionId),
+                eq(chatGroups.academicId, academicId)
+              )
+            );
+
+          for (const group of newGroups) {
+            await tx.insert(chatGroupUsers).values({
+              groupId: group.id,
+              userId: student.userId,
+              role: 1,
+              addedBy: 1,
+              createdAt: new Date(),
+            });
+          }
+        }
+
+        return { ok: true as const, from: { classId: record.classId, sectionId: record.sectionId } };
+      };
+
+      return params.tx ? await run(params.tx) : await this.db.transaction(run);
+    }, "transferEnrollment", {
+      // Surface the "not enrolled" case unchanged: the caller shows it to a person.
+      passThrough: (error) => error instanceof TransferTargetNotEnrolledError,
+    });
+  }
+
   /** Slice 1: Resolve a genderId from a human-readable gender name. Returns null if not found. */
   async resolveGenderId(name: string): Promise<number | null> {
     if (!name) return null;
@@ -1354,6 +1559,14 @@ export class StudentRepository extends BaseRepository {
     rollNo?: number;
     resultStatus?: string;
     fromAcademicId?: number;
+    /**
+     * The teacher making the claim or transfer — `sm_staffs.id`.
+     *
+     * Optional because the year-bootstrap pipeline promotes in bulk on behalf of the school rather
+     * than a person, and the AI write tools act without a staff context. Every path a human takes
+     * through the claim UI supplies it.
+     */
+    teacherId?: number | null;
     tx?: MySQLDrizzleClient;
   }) {
     return this.withErrorHandling(async () => {
@@ -1410,6 +1623,9 @@ export class StudentRepository extends BaseRepository {
           // "who moved in 2025/2026?". Omitting it let the column default to 1, so every
           // rollover's audit trail piled into the oldest year.
           academicId: currentAcademicId,
+          // Who did it. Without this a claim is untraceable — see
+          // `scripts/sql/2026_12_07_promotion_actor.sql`.
+          teacherId: params.teacherId ?? null,
           createdAt: new Date(),
         });
 

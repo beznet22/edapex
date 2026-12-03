@@ -35,6 +35,8 @@
     onpagesize,
     onfilter,
     onmanage,
+    onadmin,
+    currentStaffId = null,
     createOpen = $bindable(false),
   }: {
     rows: StaffDirectoryRow[];
@@ -49,6 +51,10 @@
     onpagesize: (size: PageSize) => void;
     onfilter: (patch: PeopleUrlPatch) => void;
     onmanage?: (staffId: number) => void;
+    /** Toggle admin rights for the staff member open in the dialog. */
+    onadmin?: (staffId: number, makeAdmin: boolean) => void;
+    /** The signed-in user's staff id, so the dialog can block self-demotion. */
+    currentStaffId?: number | null;
     createOpen?: boolean;
   } = $props();
 
@@ -304,4 +310,7 @@
   onremove={handleRemove}
   onphoto={handlePhoto}
   onmanage={onmanage && editing ? () => onmanage(editing!.id) : undefined}
+  onadmin={onadmin && editing ? () => onadmin(editing!.id, !editing!.isAdministrator) : undefined}
+  isAdmin={editing?.isAdministrator ?? false}
+  isSelf={editing !== null && editing.id === currentStaffId}
 />

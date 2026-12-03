@@ -2,9 +2,8 @@
   import { invalidateAll } from "$app/navigation";
   import { goto } from "$app/navigation";
   import { toast } from "svelte-sonner";
-  import * as Dialog from "$lib/components/ui/dialog";
-  import { DIALOG_CONTENT as PEOPLE_DIALOG_CONTENT } from "./people-dialog";
   import { Button } from "$lib/components/ui/button";
+  import DialogShell from "./dialog-shell.svelte";
   import ClassSubjectStep from "./class-subject-step.svelte";
   import { submitPeopleAction } from "./people-action-response";
   import type { ClassOption, SubjectOption } from "$lib/server/people/people-types";
@@ -62,40 +61,33 @@
   }
 </script>
 
-<Dialog.Root bind:open>
-  <Dialog.Content class={PEOPLE_DIALOG_CONTENT}>
-    <Dialog.Header>
-      <Dialog.Title class="text-lg font-semibold">Add class</Dialog.Title>
-      <Dialog.Description class="text-sm text-muted-foreground">
-        Choose one class and the subjects you teach. This grants immediate access to its roster,
-        chat and files.
-      </Dialog.Description>
-    </Dialog.Header>
+<DialogShell
+  bind:open
+  title="Add class"
+  description="Choose one class and the subjects you teach. This grants immediate access to its roster, chat and files."
+>
+  {#if error}
+    <p class="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+      {error}
+    </p>
+  {/if}
 
-    {#if error}
-      <p class="rounded-lg border border-border bg-destructive/10 p-3 text-sm text-destructive">
-        {error}
-      </p>
-    {/if}
+  <ClassSubjectStep
+    {classes}
+    {subjects}
+    {selectedClass}
+    selectedSubjects={selectedSubjects}
+    onclass={(option) => (selectedClass = option)}
+    onsubject={(ids) => (selectedSubjects = ids)}
+  />
 
-    <ClassSubjectStep
-      {classes}
-      {subjects}
-      {selectedClass}
-      selectedSubjects={selectedSubjects}
-      onclass={(option) => (selectedClass = option)}
-      onsubject={(ids) => (selectedSubjects = ids)}
-    />
-
-    <Dialog.Footer class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-      <Button type="button" variant="outline" onclick={() => (open = false)}>Cancel</Button>
-      <Button
-        type="button"
-        disabled={pending || !selectedClass || selectedSubjects.length === 0}
-        onclick={submit}
-      >
-        {pending ? "Assigning…" : "Assign me"}
-      </Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+  {#snippet footer()}
+    <Button
+      type="button"
+      disabled={pending || !selectedClass || selectedSubjects.length === 0}
+      onclick={submit}
+    >
+      {pending ? "Assigning…" : "Assign me"}
+    </Button>
+  {/snippet}
+</DialogShell>
