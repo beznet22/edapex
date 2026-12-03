@@ -9,9 +9,13 @@ import {
   formString,
   ownsStaffRow,
   requireManager,
+  requireStaff,
   type ActionFailure,
   type ActionResult,
 } from "./people-action-context";
+import { ClaimService, AlreadyClaimedError } from "$lib/server/promotions/claim.service";
+import { isAdminOrIt } from "$lib/server/people/people-access";
+import { pickSourceYear, resolveTargetYear } from "$lib/promotions/year-target";
 
 import type { AuthUser } from "$lib/types/auth-types";
 
@@ -171,3 +175,90 @@ export async function updateParentContactAction(
   }
 }
 
+
+/**
+ * Claim one pupil into one class — the Students tab's only write.
+ *
+ * Two independent guarantees, and they are not interchangeable:
+ *
+ *   1. **The class must be one the teacher teaches.** Without this a teacher could post any class id
+ *      and fill a colleague's register. Admin claims are allowed anywhere, which the leftovers audit
+ *      needs.
+ *   2. **The pupil must not already be enrolled.** A pre-check gives a readable message; the unique
+ *      index (`uniq_default_per_year`) is what actually holds under two simultaneous claims, and its
+ *      duplicate-key error is mapped to the same message a human can act on.
+ */
+export async function claimStudentAction(
+  user: AuthUser | null | undefined,
+  form: FormData
+): Promise<ActionResult> {
+  const context = await requireStaff(user);
+  if (!context) return { ok: false, status: 403, error: "Not permitted" };
+
+  const studentId = formNumber(form, "studentId");
+  const classId = formNumber(form, "classId");
+  const sectionId = formNumber(form, "sectionId");
+  if (!studentId || !classId || !sectionId) {
+    return { ok: false, status: 400, error: "Pick a pupil and a class" };
+  }
+
+  const service = new ClaimService(context.provider);
+  const schoolId = context.schoolId;
+  const staffId = user?.staffId ?? null;
+  const isAdmin = isAdminOrIt(user);
+
+  const years = await service.listAcademicYears(schoolId);
+  const target = resolveTargetYear(years);
+  if (!target.ok) {
+    return { ok: false, status: 400, error: "The active year is not ready — run New year first" };
+  }
+
+  const enrollment = await service.listYearEnrollmentCounts(schoolId);
+  const source = pickSourceYear(target.year, years, enrollment);
+  if (!source) {
+    return { ok: false, status: 400, error: "There is no previous year to claim pupils from" };
+  }
+
+  const teachable = await service.teachableClasses({
+    staffId,
+    schoolId,
+    academicId: target.year.id,
+    isAdmin,
+  });
+  const allowed = teachable.some(
+    (option) => option.classId === classId && option.sectionId === sectionId
+  );
+  if (!allowed) {
+    return { ok: false, status: 403, error: "You do not teach that class" };
+  }
+
+  try {
+    await service.claim({
+      studentId,
+      classId,
+      sectionId,
+      targetAcademicId: target.year.id,
+      sourceAcademicId: source.id,
+    });
+    return { ok: true };
+  } catch (error: unknown) {
+    if (error instanceof AlreadyClaimedError) {
+      return { ok: false, status: 409, error: "That pupil has already been claimed" };
+    }
+    // The unique index firing means another teacher won the same race, which reads to the user as
+    // exactly the same thing.
+    const code = (error as { cause?: { code?: string } })?.cause?.code;
+    if (code === "ER_DUP_ENTRY") {
+      return { ok: false, status: 409, error: "That pupil has already been claimed" };
+    }
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("no current enrollment record")) {
+      return {
+        ok: false,
+        status: 409,
+        error: "That pupil has no record in the previous year — register them instead",
+      };
+    }
+    return { ok: false, status: 500, error: "Could not claim that pupil" };
+  }
+}

@@ -182,10 +182,14 @@ export class BaseRepository {
   }
 
   /**
-   * Get ExamTypes (Terms)
+   * Terms (exam types) for one academic year.
+   *
+   * `academicId` is optional for backward compatibility, but callers that already know which year
+   * they are reading should pass it: defaulting to the *active* year is wrong once the next year has
+   * been created and activated while pupils are still enrolled in the previous one.
    */
-  async getExamTypes(): Promise<ExamType[]> {
-    const academicId = await this.getAcademicId();
+  async getExamTypes(academicId?: number): Promise<ExamType[]> {
+    const yearId = academicId ?? (await this.getAcademicId());
     return await this.db
       .select({
         id: smExamTypes.id,
@@ -196,7 +200,7 @@ export class BaseRepository {
         averageMark: smExamTypes.averageMark,
       })
       .from(smExamTypes)
-      .where(and(eq(smExamTypes.activeStatus, 1), eq(smExamTypes.academicId, academicId)));
+      .where(and(eq(smExamTypes.activeStatus, 1), eq(smExamTypes.academicId, yearId)));
   }
 
   async getCurrentTerm(examId?: number): Promise<ExamType> {

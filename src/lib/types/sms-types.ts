@@ -45,6 +45,7 @@ export const CATEGORY = [
   'GRADEK',
   "LOWERBASIC",
   "MIDDLEBASIC",
+  "UPPERBASIC",
 ]
 
 export type Designation = Exclude<(typeof DESIGNATIONS)[number], undefined>;

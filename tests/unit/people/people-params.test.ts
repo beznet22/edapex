@@ -6,12 +6,25 @@ import {
   parsePeopleParams,
   resolveTab,
 } from "$lib/server/people/people-params";
+import type { PeopleFilters, PeopleTab } from "$lib/server/people/people-types";
 
 function parse(query: string, canManage = true) {
   return parsePeopleParams({
     searchParams: new URLSearchParams(query),
     canManage,
   });
+}
+
+/**
+ * `PeopleFilters` is a union of four tab shapes and the fields are not shared, so reading
+ * `filters.includeInactive` without narrowing is a type error — deliberately, because the roster
+ * never has `allYears` and the pool never has `status`. Tests that only care about one tab narrow
+ * through this helper instead of casting.
+ */
+function parseTab<T extends PeopleTab>(query: string, tab: T, canManage = true) {
+  const filters = parse(query, canManage);
+  if (filters.tab !== tab) throw new Error(`expected tab ${tab}, got ${filters.tab}`);
+  return filters as Extract<PeopleFilters, { tab: T }>;
 }
 
 describe("parsePeopleParams — defaults", () => {
@@ -31,9 +44,12 @@ describe("parsePeopleParams — defaults", () => {
     });
   });
 
-  it("defaults teachers to the students tab regardless of the URL", () => {
-    expect(parse("tab=staff", false).tab).toBe("students");
-    expect(parse("tab=parents", false).tab).toBe("students");
+  it("defaults teachers to the roster tab, but still lets them open the pool", () => {
+    // Admin-only tabs fall back to the teacher's landing tab.
+    expect(parse("tab=staff", false).tab).toBe("roster");
+    expect(parse("tab=parents", false).tab).toBe("roster");
+    // The pool is a teacher's own tab, so asking for it works.
+    expect(parse("tab=students", false).tab).toBe("students");
     expect(parse("tab=duplicates", true).tab).toBe("staff");
   });
 
@@ -41,9 +57,16 @@ describe("parsePeopleParams — defaults", () => {
     expect(PAGE_SIZES).toEqual([25, 50, 100]);
   });
 
-  it("resolves tab names", () => {
+  it("resolves tab names, and teachers land on the roster rather than the pool", () => {
     expect(resolveTab("parents", true)).toBe("parents");
     expect(resolveTab("duplicates", true)).toBe("staff");
+    // `roster` replaced the old `students` key. A teacher's *landing* tab is their class roll, but
+    // asking for the pool explicitly must work — claiming is their job.
+    expect(resolveTab(null, false)).toBe("roster");
+    expect(resolveTab("roster", false)).toBe("roster");
+    // Both tabs are reachable for a teacher; neither is admin-only.
+    expect(resolveTab("students", true)).toBe("students");
+    // And a teacher reaches the pool by asking for it.
     expect(resolveTab("students", false)).toBe("students");
   });
 });
@@ -74,25 +97,39 @@ describe("parsePeopleParams — normalization", () => {
   });
 
   it("accepts only the literal true for includeInactive and allYears", () => {
-    expect(parse("tab=staff&includeInactive=true").includeInactive).toBe(true);
-    expect(parse("tab=staff&includeInactive=1").includeInactive).toBe(false);
+    expect(parseTab("tab=staff&includeInactive=true", "staff").includeInactive).toBe(true);
+    expect(parseTab("tab=staff&includeInactive=1", "staff").includeInactive).toBe(false);
 
-    const parents = parse("tab=parents&allYears=true");
+    const parents = parseTab("tab=parents&allYears=true", "parents");
     expect(parents.allYears).toBe(true);
-    expect(parse("tab=staff&allYears=true").allYears).toBe(false);
-    expect(parse("tab=parents&allYears=yes").allYears).toBe(false);
+    expect(parseTab("tab=staff&allYears=true", "staff").allYears).toBe(false);
+    expect(parseTab("tab=parents&allYears=yes", "parents").allYears).toBe(false);
   });
 
-  it("reads class and section ids for students and rejects invalid values", () => {
-    expect(parse("tab=students&classId=7&sectionId=9", false)).toMatchObject({
+  it("reads class and section ids for the roster and rejects invalid values", () => {
+    expect(parseTab("tab=roster&classId=7&sectionId=9", "roster", false)).toMatchObject({
       classId: 7,
       sectionId: 9,
     });
-    expect(parse("tab=students&classId=-7&sectionId=0", false)).toMatchObject({
+    expect(parseTab("tab=roster&classId=-7&sectionId=0", "roster", false)).toMatchObject({
       classId: null,
       sectionId: null,
     });
-    expect(parse("tab=students&classId=abc", false).classId).toBeNull();
+    expect(parseTab("tab=roster&classId=abc", "roster", false).classId).toBeNull();
+  });
+
+  it("reads the pool's origin class, which is a different query key from the roster's", () => {
+    // `fromClassId` means "where the pupil is now"; `classId` means "where they are". Sharing one key
+    // would silently point the pool filter at the target year.
+    expect(parseTab("tab=students&fromClassId=7&fromSectionId=9", "students", false)).toMatchObject({
+      tab: "students",
+      fromClassId: 7,
+      fromSectionId: 9,
+    });
+    expect(parseTab("tab=students&fromClassId=-7", "students", false).fromClassId).toBeNull();
+    // A roster key on the pool URL is ignored: the pool has no `classId`, so it cannot be smuggled in
+    // to mean something else.
+    expect(parseTab("tab=students&classId=7", "students", false)).not.toHaveProperty("classId");
   });
 
   it("ignores class ids on the staff and parents tabs", () => {
@@ -167,7 +204,7 @@ describe("buildPeopleUrl", () => {
     const current = new URL("https://school.test/people?tab=parents");
     const next = buildPeopleUrl(current, { allYears: true });
     expect(next).toContain("allYears=true");
-    expect(parse("tab=parents&allYears=true").allYears).toBe(true);
+    expect(parseTab("tab=parents&allYears=true", "parents").allYears).toBe(true);
     expect(buildPeopleUrl(new URL(next, "https://school.test"), { allYears: false })).toBe(
       "/people?tab=parents"
     );

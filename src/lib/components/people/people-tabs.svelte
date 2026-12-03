@@ -5,6 +5,7 @@
   const LABELS: Record<PeopleTab, string> = {
     staff: "Staff",
     parents: "Parents",
+    roster: "Roster",
     students: "Students",
   };
 

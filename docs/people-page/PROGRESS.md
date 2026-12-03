@@ -28,6 +28,7 @@ chunk-by-chunk log and never overrides `07`.
 | 8 | Assignments UI + self-assign | ✅ | 2026-11-24 | 2026-11-24 | 6 components + 2 JSON endpoints + 6 actions (split into `people-assignment-actions` 272); fixed a Chunk 2 count-subquery bug; live-verified |
 | 9 | Bootstrap redirect + sidebar | ✅ | 2026-11-24 | 2026-11-24 | `people-bootstrap.ts` (111) + layout guard/resilience (363); People entry with Setup badge; redirect matrix verified |
 | 10 | Verification record + gates | ✅ | 2026-11-24 | 2026-11-24 | `07-verification.md` filled (283); EXPLAIN + budgets measured; DB restored to baseline; reconciled |
+| 11 | New year bootstrap | ✅ | 2026-11-30 | 2026-11-30 | `class-ladder.ts` + 15 unit tests; `2026_12_01_sm_classes_progression.sql` (next_class_id/sort_order/rank, idempotent, INSTEAD-apply verified); `year-bootstrap.repo.ts` + `.service.ts`; 2 actions; `new-year-wizard.svelte` (4 steps); UPPERBASIC registered in 6 code places; 4+2 integration tests pass inside rolled-back transactions; DB verified at baseline afterwards. See [11-new-year.md](11-new-year.md) |
 
 ## Chunk checklists
 

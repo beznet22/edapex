@@ -21,6 +21,10 @@ const RESET_KEYS = [
   "pageSize",
   "classId",
   "sectionId",
+  // Changing which class a pupil came from re-pages the pool from the start, exactly like a roster
+  // class change re-pages the roster.
+  "fromClassId",
+  "fromSectionId",
   "exam",
 ] as const;
 
@@ -36,6 +40,9 @@ export type PeopleUrlPatch = Partial<{
   allYears: boolean;
   classId: number | null;
   sectionId: number | null;
+  /** The claim pool's origin class — where a pupil is now, not where they are going. */
+  fromClassId: number | null;
+  fromSectionId: number | null;
   exam: number | null;
   onboarding: boolean;
 }>;
@@ -69,6 +76,12 @@ export function buildPeopleUrl(current: URL, patch: PeopleUrlPatch): string {
   }
   if (patch.sectionId !== undefined) {
     apply("sectionId", patch.sectionId === null ? null : String(patch.sectionId));
+  }
+  if (patch.fromClassId !== undefined) {
+    apply("fromClassId", patch.fromClassId === null ? null : String(patch.fromClassId));
+  }
+  if (patch.fromSectionId !== undefined) {
+    apply("fromSectionId", patch.fromSectionId === null ? null : String(patch.fromSectionId));
   }
   if (patch.exam !== undefined) apply("exam", patch.exam === null ? null : String(patch.exam));
   if (patch.onboarding !== undefined) apply("onboarding", patch.onboarding ? "1" : null);

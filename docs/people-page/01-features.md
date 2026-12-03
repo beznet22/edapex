@@ -14,7 +14,7 @@ computed over the full filtered dataset, not just the current page.
 | --- | --- | --- |
 | Page title | "People" for admin, "My class" for non-admin | Adapted: "People" for admin/IT, "Class roster" for teachers |
 | Description | Admin/teacher-specific sentence | Supported |
-| Header actions | Add staff, Add student (inert in source) | Adapted: Add staff + Manage assignments (admin); Add class (unassigned staff) |
+| Header actions | Add staff, Add student (inert in source) | Adapted: Add staff + Manage assignments (admin); Add class (unassigned staff); **New year** (admin) |
 | KPI strip | Grouped card + two figures | Supported, filestore-styled |
 | Tabs | Staff, Parents, Students, Duplicates | Adapted: three tabs; Duplicates omitted |
 | Search | Staff: name/email/phone; Parents: name/email; Students: name/admission | Supported |

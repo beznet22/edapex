@@ -2,6 +2,7 @@ import { error } from "@sveltejs/kit";
 import type { Actions, PageServerLoad } from "./$types";
 import { loadPeoplePage } from "./people-load";
 import {
+  claimStudentAction,
   createStaffAction,
   deactivateStaffAction,
   updateParentContactAction,
@@ -21,6 +22,7 @@ import {
   setStudentActiveAction,
   updateStudentAction,
 } from "./people-student-actions";
+import { preflightNewYearAction, runNewYearAction } from "./people-year-actions";
 
 export const load: PageServerLoad = async ({ locals, url, parent }) => {
   if (!locals.user) {
@@ -41,6 +43,17 @@ export const load: PageServerLoad = async ({ locals, url, parent }) => {
 };
 
 export const actions: Actions = {
+  /**
+   * Claim a pupil from the Students tab.
+   *
+   * Not `requireManager`: claiming is a teacher's job. The action itself checks that the target class
+   * is one they actually teach.
+   */
+  claimStudent: async ({ request, locals }) => {
+    const result = await claimStudentAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true };
+  },
   createStaff: async ({ request, locals }) => {
     const result = await createStaffAction(locals.user, await request.formData());
     if (!result.ok) return actionFailure(result);
@@ -139,5 +152,26 @@ export const actions: Actions = {
     }
 
     return { success: true };
+  },
+  preflightNewYear: async ({ request, locals }) => {
+    const result = await preflightNewYearAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true, report: result.report };
+  },
+  runNewYear: async ({ request, locals }) => {
+    const result = await runNewYearAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return {
+      success: true,
+      targetAcademicId: result.targetAcademicId,
+      promoted: result.promoted,
+      graduated: result.graduated,
+      repeated: result.repeated,
+      skipped: result.skipped,
+      structure: result.structure,
+      assignments: result.assignments,
+      dryRun: result.dryRun,
+      upperBasicSubjects: result.upperBasicSubjects,
+    };
   },
 };

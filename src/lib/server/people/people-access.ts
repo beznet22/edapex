@@ -24,12 +24,14 @@ export function canAccessPeople(user: PeopleUser): boolean {
 }
 
 export function allowedTabs(user: PeopleUser): PeopleTab[] {
-  if (isAdminOrIt(user)) return ["staff", "parents", "students"];
-  return ["students"];
+  // `roster` is the class roll; `students` is the claim pool. A teacher needs both: one to read,
+  // one to claim from.
+  if (isAdminOrIt(user)) return ["staff", "parents", "roster", "students"];
+  return ["roster", "students"];
 }
 
 export function defaultTabFor(user: PeopleUser): PeopleTab {
-  return isAdminOrIt(user) ? "staff" : "students";
+  return isAdminOrIt(user) ? "staff" : "roster";
 }
 
 export function isClassAllowed(

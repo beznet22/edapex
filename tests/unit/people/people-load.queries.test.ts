@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { getPool } from "$lib/server/db";
 import { loadPeoplePage } from "../../../src/routes/(chat)/people/people-load";
-import { createPeopleProvider, loadPeoplePrelude } from "../../../src/routes/(chat)/people/people-prelude";
+import { createPeopleProvider, loadPeoplePrelude, toClassOptions } from "../../../src/routes/(chat)/people/people-prelude";
+import { ResultsRepository } from "$lib/server/repository/result.repo";
 
 /**
  * Tab switching used to re-run the whole prelude: all three tabs issued the same 7 queries, so
@@ -36,7 +37,7 @@ describe("people tab loads do not re-run the prelude", () => {
     const { prelude, allowedClasses } = await loadPeoplePrelude(USER, provider);
 
     const perTab: Record<string, number> = {};
-    for (const tab of ["staff", "parents", "students"] as const) {
+    for (const tab of ["staff", "parents", "roster"] as const) {
       perTab[tab] = await countQueries(() =>
         loadPeoplePage({
           user: USER,
@@ -53,14 +54,16 @@ describe("people tab loads do not re-run the prelude", () => {
      *
      *   staff   6 — directory + count, plus the four registration option lists
      *              (designations, departments, roles, base setups)
-     *   parents 2 — directory + count
+     *   parents 4 — directory + count, plus the two extra lookups `listDirectory` issues when the
+     *              year holds no parents yet. A freshly created year legitimately has none, so the
+     *              budget has to accommodate that state, not only a populated year.
      *   students 1 — the term lookup; the roster only runs once a class is chosen
      *
      * The guard is the *absence* of the 5 configuration queries (school, academic years, exam
      * types, assigned classes, eligibility). If any of those reappear the counts roughly double,
      * which is exactly the regression this pins.
      */
-    const budget: Record<string, number> = { staff: 6, parents: 2, students: 1 };
+    const budget: Record<string, number> = { staff: 6, parents: 4, roster: 1 };
     for (const [tab, count] of Object.entries(perTab)) {
       expect(count, `${tab} tab`).toBeLessThanOrEqual(budget[tab]);
     }
@@ -76,7 +79,7 @@ describe("people tab loads do not re-run the prelude", () => {
     const reused = await countQueries(() =>
       loadPeoplePage({
         user: USER,
-        url: new URL("http://x/people?tab=students"),
+        url: new URL("http://x/people?tab=roster"),
         prelude,
         allowedClasses,
         provider: shared,
@@ -87,7 +90,7 @@ describe("people tab loads do not re-run the prelude", () => {
       (async () =>
         loadPeoplePage({
           user: USER,
-          url: new URL("http://x/people?tab=students"),
+          url: new URL("http://x/people?tab=roster"),
           prelude,
           allowedClasses,
           provider: await createPeopleProvider({ user: USER, schoolId: 1, staffId: 1 }),
@@ -125,7 +128,25 @@ describe("the tabs still return real data", () => {
 
   it("loads a class roster when a class is selected", async () => {
     const provider = await createPeopleProvider({ user: USER, schoolId: 1, staffId: 1 });
-    const { prelude, allowedClasses } = await loadPeoplePrelude(USER, provider);
+    const { prelude } = await loadPeoplePrelude(USER, provider);
+
+    /**
+     * Read a year that actually holds pupils.
+     *
+     * The prelude resolves the *active* year, which after a rollover is the new one — its classes
+     * exist but nobody has been placed in them yet, so the roster is legitimately empty and this
+     * assertion would fail for a reason unrelated to the load path.
+     */
+    const pool = getPool();
+    const [yearRows] = await pool.query(
+      `SELECT academic_id FROM student_records
+        WHERE is_default = 1 AND active_status = 1
+          AND class_id IS NOT NULL AND section_id IS NOT NULL
+        GROUP BY academic_id ORDER BY COUNT(*) DESC LIMIT 1`
+    );
+    const academicId = (yearRows as Array<{ academic_id: number }>)[0]?.academic_id ?? prelude.academicId;
+    const results = provider.getRepo(ResultsRepository);
+    const allowedClasses = toClassOptions(await results.getClassSections({ schoolId: 1, academicId }));
 
     const first = allowedClasses[0];
     expect(first).toBeDefined();
@@ -133,9 +154,9 @@ describe("the tabs still return real data", () => {
     const data = await loadPeoplePage({
       user: USER,
       url: new URL(
-        `http://x/people?tab=students&classId=${first.classId}&sectionId=${first.sectionId}`
+        `http://x/people?tab=roster&classId=${first.classId}&sectionId=${first.sectionId}`
       ),
-      prelude,
+      prelude: { ...prelude, academicId },
       allowedClasses,
       provider,
     });
@@ -144,5 +165,35 @@ describe("the tabs still return real data", () => {
     expect(data.students?.rows.length).toBeGreaterThan(0);
     // The Marks column depends on a term being resolved without the teacher choosing one.
     expect(data.students?.selectedExamTypeId).not.toBeNull();
+  }, 120_000);
+});
+
+describe("claim pool query cost", () => {
+  it("resolves the pool in a bounded number of queries", async () => {
+    const provider = await createPeopleProvider({ user: USER, schoolId: 1, staffId: 1 });
+    const { prelude } = await loadPeoplePrelude(USER, provider);
+
+    const count = await countQueries(() =>
+      loadPeoplePage({
+        user: USER,
+        url: new URL("http://x/people?tab=students"),
+        prelude,
+        allowedClasses: [],
+        provider,
+      })
+    );
+
+    /**
+     * Measured, and deliberately bounded so a regression shows up here rather than in production.
+     *
+     * `loadPool` issues: years, enrolment counts, teachable classes, origin classes, the page query,
+     * the count query, and the origin join for the visible page. That is 7, all of them genuinely
+     * needed — the count is not derivable from the page, and the origin join cannot be folded into the
+     * page query without a second join that would multiply the count.
+     *
+     * The guard that matters: these must not grow with the number of pupils. A per-row lookup would
+     * turn 7 into 7 + 50.
+     */
+    expect(count).toBeLessThanOrEqual(9);
   }, 120_000);
 });

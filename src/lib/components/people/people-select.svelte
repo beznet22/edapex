@@ -10,6 +10,7 @@
     ariaLabel = undefined,
     onchange,
     class: className = "",
+    contentClass = "max-h-72",
   }: {
     value?: string;
     options: { value: string; label: string }[];
@@ -19,6 +20,14 @@
     ariaLabel?: string;
     onchange?: (value: string) => void;
     class?: string;
+    /**
+     * Height cap for the open list.
+     *
+     * bits-ui sizes the popup to the *available viewport height*, so a long list opened near the top
+     * of the page grows to nearly the full screen. 18rem keeps roughly eight rows visible and scrolls
+     * the rest. Pass `""` to opt out for a short list.
+     */
+    contentClass?: string;
   } = $props();
 
   const selectedLabel = $derived(
@@ -40,7 +49,7 @@
   >
     <span class="truncate">{selectedLabel || placeholder}</span>
   </Select.Trigger>
-  <Select.Content>
+  <Select.Content class={contentClass}>
     {#each options as option (option.value)}
       <Select.Item value={option.value} label={option.label} class="min-h-9" />
     {/each}

@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { ScopedRepositoryProvider } from "$lib/server/mastra/scoped-repository";
 import { createTenantContext } from "$lib/server/mastra/tenant-context";
 import { ResultsRepository } from "$lib/server/repository/result.repo";
-import { isAdminOrIt } from "$lib/server/people/people-access";
+import { canAccessPeople, isAdminOrIt } from "$lib/server/people/people-access";
 import type { AuthUser } from "$lib/types/auth-types";
 
 export type ActionSuccess = { ok: true };
@@ -36,6 +36,25 @@ export async function requireManager(
   user: AuthUser | null | undefined
 ): Promise<ActionContext | null> {
   if (!user || !isAdminOrIt(user)) return null;
+  const schoolId = user.schoolId ?? 1;
+  const db = await getDatabase();
+  const provider = new ScopedRepositoryProvider(
+    db,
+    createTenantContext({ schoolId, userId: user.id, staffId: user.staffId })
+  );
+  return { user, schoolId, provider };
+}
+
+/**
+ * Context for an action any signed-in staff member may take.
+ *
+ * Claiming is a teacher's job, so `requireManager` (admin-only) is the wrong gate. This still requires
+ * a real staff row — a parent or a pupil has no business in the pool.
+ */
+export async function requireStaff(
+  user: AuthUser | null | undefined
+): Promise<ActionContext | null> {
+  if (!user || !canAccessPeople(user)) return null;
   const schoolId = user.schoolId ?? 1;
   const db = await getDatabase();
   const provider = new ScopedRepositoryProvider(

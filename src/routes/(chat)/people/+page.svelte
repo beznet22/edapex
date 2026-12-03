@@ -11,32 +11,46 @@
   import StaffTab from "$lib/components/people/staff-tab.svelte";
   import ParentsTab from "$lib/components/people/parents-tab.svelte";
   import StudentsTab from "$lib/components/people/students-tab.svelte";
+  import StudentsPoolTab from "$lib/components/people/students-pool-tab.svelte";
   import MarksReviewSheet from "$lib/components/people/scan/marks-review-sheet.svelte";
   import PdfPreviewSheet from "$lib/components/people/scan/pdf-preview-sheet.svelte";
   import ScanOfflineBanner from "$lib/components/people/scan/scan-offline-banner.svelte";
   import { countQueuedCaptures } from "$lib/people/scan/scan-queue";
   import ManageAssignmentsDialog from "$lib/components/people/manage-assignments-dialog.svelte";
   import SelfAssignDialog from "$lib/components/people/self-assign-dialog.svelte";
+  import NewYearWizard from "$lib/components/people/new-year-wizard.svelte";
   import StudentCreateDialog from "$lib/components/people/student-create-dialog.svelte";
   import UnassignedEmptyState from "$lib/components/people/unassigned-empty-state.svelte";
   import { buildPeopleUrl, type PageSize, type PeopleUrlPatch } from "$lib/people/people-url";
+  import { submitPeopleAction } from "$lib/components/people/people-action-response";
   import type { PageData } from "./$types";
   import type {
     ClassOption,
     ParentSort,
     PeopleTab,
+    PoolRow,
     StudentRosterRow,
   } from "$lib/server/people/people-types";
 
   let { data }: { data: PageData } = $props();
 
   const tabs: PeopleTab[] = $derived(
-    data.canManage ? ["staff", "parents", "students"] : ["students"]
+    data.canManage ? ["staff", "parents", "roster", "students"] : ["roster", "students"]
   );
+  /** The pool row currently being claimed, so its button can show progress and block re-taps. */
+  let claimingStudentId = $state<number | null>(null);
+
   const filters = $derived(data.filters);
+  /**
+   * `filters` is a union of four tab shapes, and TypeScript cannot narrow it from `data.tab` because
+   * they are separate values. The roster branch therefore reads its own narrowed view. Returning
+   * `null` when the tab is not the roster keeps the type honest rather than casting.
+   */
+  const rosterFilters = $derived(filters.tab === "roster" ? filters : null);
   const staff = $derived(data.tab === "staff" ? data.staff : undefined);
   const parents = $derived(data.tab === "parents" ? data.parents : undefined);
-  const students = $derived(data.tab === "students" ? data.students : undefined);
+  const students = $derived(data.tab === "roster" ? data.students : undefined);
+  const pool = $derived(data.tab === "students" ? data.pool : undefined);
   // `navigating` from `$app/state` is always an object (its fields are null
   // when idle), so never compare it to null. Doing that kept the skeleton
   // shimmering forever instead of revealing the loaded table.
@@ -51,6 +65,7 @@
   let manageTeacherId = $state<number | null>(null);
   let manageStep = $state<"subjects" | "teacher" | "conflicts" | "settings">("subjects");
   let selfAssignOpen = $state(false);
+  let newYearOpen = $state(false);
   let newStudentOpen = $state(false);
 
   function openManage(
@@ -78,6 +93,39 @@
     navigate({ tab });
   }
 
+  /**
+   * Claim a pupil into a class.
+   *
+   * `claimingStudentId` disables every claim button while one is in flight, so a double-tap cannot
+   * fire twice. The server would reject the second anyway — the unique index sees to that — but
+   * showing an error for the user's own double-tap is a worse experience than not sending it.
+   */
+  async function handleClaim(
+    row: PoolRow,
+    target: { classId: number; sectionId: number }
+  ): Promise<void> {
+    if (claimingStudentId !== null) return;
+    claimingStudentId = row.studentId;
+
+    const payload = new FormData();
+    payload.set("studentId", String(row.studentId));
+    payload.set("classId", String(target.classId));
+    payload.set("sectionId", String(target.sectionId));
+
+    try {
+      const reply = await submitPeopleAction("?/claimStudent", payload);
+      if (reply.kind === "success") {
+        toast.success(`${row.fullName} added to your class`);
+        // Re-runs `load`, so the pupil leaves the pool and the roster picks them up.
+        await invalidateAll();
+      } else {
+        toast.error(reply.error);
+      }
+    } finally {
+      claimingStudentId = null;
+    }
+  }
+
   function handleFilter(patch: PeopleUrlPatch): void {
     navigate(patch);
   }
@@ -100,7 +148,7 @@
       navigate({ sort: key, dir });
     } else if (filters.tab === "parents" && isParentSort(key)) {
       navigate({ sort: key, dir });
-    } else if (filters.tab === "students" && key === "name") {
+    } else if (filters.tab === "roster" && key === "name") {
       navigate({ sort: "name", dir });
     }
   }
@@ -349,6 +397,12 @@
         onAddClass={
           data.assignment?.canSelfAssign ? () => (selfAssignOpen = true) : undefined
         }
+        onNewYear={
+          data.canManage && data.academic ? () => (newYearOpen = true) : undefined
+        }
+        onAdmission={
+          data.canManage ? () => void goto("/people/admission") : undefined
+        }
       />
 
       {#if data.viewer.noClassAssigned}
@@ -367,7 +421,7 @@
           <PeopleKpis tab="staff" stats={staff.stats} />
         {:else if data.tab === "parents" && parents}
           <PeopleKpis tab="parents" stats={parents.stats} />
-        {:else if data.tab === "students" && students?.selected}
+        {:else if data.tab === "roster" && students?.selected}
           <PeopleKpis tab="students" stats={students.stats} />
         {/if}
 
@@ -406,7 +460,7 @@
               onpage={handlePage}
               onpagesize={handlePageSize}
             />
-          {:else if data.tab === "students" && students}
+          {:else if data.tab === "roster" && students}
             <div class="mb-3">
               <ScanOfflineBanner
                 pending={queuedCount}
@@ -439,9 +493,32 @@
               onpublishall={() => void handlePublishAll()}
               onpublishone={(row) => void handlePublishAll(row.id)}
               onfilter={handleFilter}
-              includeInactive={filters.includeInactive}
+              includeInactive={rosterFilters?.includeInactive ?? false}
               publishing={publishBusy}
               allActiveCommitted={allActiveCommitted}
+            />
+          {:else if data.tab === "students" && pool}
+            <StudentsPoolTab
+              rows={pool.rows}
+              total={pool.total}
+              page={pool.page}
+              pageSize={pool.pageSize}
+              fromClasses={pool.fromClasses}
+              fromSelected={pool.fromSelected}
+              teachable={pool.teachable}
+              years={pool.years}
+              blocked={pool.blocked}
+              q={filters.q}
+              claiming={claimingStudentId}
+              onsearch={(query) => navigate({ q: query })}
+              onfromclass={(option) =>
+                navigate({
+                  fromClassId: option?.classId ?? null,
+                  fromSectionId: option?.sectionId ?? null,
+                })}
+              onpage={handlePage}
+              onpagesize={handlePageSize}
+              onclaim={handleClaim}
             />
           {/if}
         </div>
@@ -487,6 +564,13 @@
   classes={data.assignment?.classes ?? []}
   subjects={data.assignment?.subjects ?? []}
 />
+{#if data.academic}
+  <NewYearWizard
+    bind:open={newYearOpen}
+    sourceAcademicId={data.academic.id}
+    sourceYearTitle={data.academic.title}
+  />
+{/if}
 <StudentCreateDialog
   bind:open={newStudentOpen}
   oncreated={() => void invalidateAll()}

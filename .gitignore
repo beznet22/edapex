@@ -66,6 +66,8 @@ storage/edapex-mastra.db-wal
 storage/edapex-mastra.db-shm
 .cookie
 .opencode
+scripts/sql/edapexdb.sql.gz
 
 # Local agent tooling state (mirrors .kimchi/)
 .commandcode/
+docs/people-page/assets

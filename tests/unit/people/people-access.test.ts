@@ -46,10 +46,21 @@ describe("role detection", () => {
   });
 
   it("scopes the visible tabs by role", () => {
-    expect(allowedTabs({ designation: "it" })).toEqual(["staff", "parents", "students"]);
-    expect(allowedTabs({ staffId: 3, designation: "class_teacher" })).toEqual(["students"]);
+    expect(allowedTabs({ designation: "it" })).toEqual([
+      "staff",
+      "parents",
+      "roster",
+      "students",
+    ]);
+    // A teacher gets the roll to read and the pool to claim from. Gating the pool behind `canManage`
+    // would hide the one tab claiming depends on.
+    expect(allowedTabs({ staffId: 3, designation: "class_teacher" })).toEqual([
+      "roster",
+      "students",
+    ]);
     expect(defaultTabFor({ designation: "admin" })).toBe("staff");
-    expect(defaultTabFor({ staffId: 3, designation: "class_teacher" })).toBe("students");
+    // Teachers land on their own roll, not the pool: reading first, claiming on purpose.
+    expect(defaultTabFor({ staffId: 3, designation: "class_teacher" })).toBe("roster");
   });
 });
 

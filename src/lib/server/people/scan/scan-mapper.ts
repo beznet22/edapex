@@ -14,6 +14,7 @@ const TITLES_BY_CATEGORY: Record<Category, readonly string[]> = {
   LOWERBASIC: ["MTA", "CA", "REPORT", "EXAM"],
   MIDDLEBASIC: ["MTA", "CA", "REPORT", "EXAM"],
   NURSERY: ["CA", "ORAL", "PSYCHO", "HW", "EXAM"],
+  UPPERBASIC: ["MTA", "CA", "REPORT", "EXAM"],
 };
 
 /**
@@ -22,9 +23,10 @@ const TITLES_BY_CATEGORY: Record<Category, readonly string[]> = {
  * reversed form and a naive lookup silently fails (plan §5a).
  */
 export const gradeFor = (score: number, category: Category): { grade: string; color: string } => {
-  const ranges = category === "LOWERBASIC" || category === "MIDDLEBASIC"
-    ? GRADE_RANGES.GRADERS
-    : GRADE_RANGES.EYFS;
+  const ranges =
+    category === "LOWERBASIC" || category === "MIDDLEBASIC" || category === "UPPERBASIC"
+      ? GRADE_RANGES.GRADERS
+      : GRADE_RANGES.EYFS;
   const match = ranges.find((range) => score >= range.min && score <= range.max);
   return match
     ? { grade: match.grade, color: match.color }

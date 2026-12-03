@@ -61,8 +61,9 @@
     filters.tab === "staff" ? STAFF_SORT_OPTIONS : PARENT_SORT_OPTIONS
   );
 
+  // Only the staff and parents tabs have a status filter; the roster and pool do not.
   const activeCount = $derived(
-    (filters.status !== "all" ? 1 : 0) +
+    (filters.tab === "staff" || filters.tab === "parents" ? (filters.status !== "all" ? 1 : 0) : 0) +
       (filters.sort !== "name" ? 1 : 0) +
       (filters.dir !== "asc" ? 1 : 0) +
       (filters.tab === "staff" && filters.includeInactive ? 1 : 0) +

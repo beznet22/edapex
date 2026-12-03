@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 import { getPool } from "$lib/server/db";
 import { loadPeoplePage } from "../../../src/routes/(chat)/people/people-load";
-import { createPeopleProvider, loadPeoplePrelude } from "../../../src/routes/(chat)/people/people-prelude";
+import { createPeopleProvider, loadPeoplePrelude, toClassOptions } from "../../../src/routes/(chat)/people/people-prelude";
+import { ResultsRepository } from "$lib/server/repository/result.repo";
 
 /**
  * Roster visibility, class-wide counts and the publish gate.
@@ -14,31 +15,104 @@ import { createPeopleProvider, loadPeoplePrelude } from "../../../src/routes/(ch
 
 const USER = { id: 1, staffId: 1, schoolId: 1, isAdministrator: true } as never;
 
-/** A class that contains a student whose record is active but whose student row is not. */
+/**
+ * A class that contains a student whose record is active but whose student row is not.
+ *
+ * Deliberately NOT pinned to one academic year. The active year changes whenever the school creates
+ * the next one, and a hardcoded id silently turns these tests into no-ops (`mismatchedClass` throws,
+ * or the roster comes back empty because the year has no pupils yet).
+ *
+ * The year is taken from the same resolver the page uses, then narrowed to one that actually has a
+ * mismatched pupil.
+ */
 async function mismatchedClass(): Promise<{ classId: number; sectionId: number; studentId: number }> {
   const pool = getPool();
+  /*
+   * `section_id IS NOT NULL` is required, not incidental: the roster is read by
+   * (classId, sectionId), so a pupil with no section cannot be found by the very query under test.
+   * DAYCARE rows legitimately have no section and were being picked first, which made these
+   * assertions fail for a reason unrelated to visibility.
+   */
   const [rows] = await pool.query(`
     SELECT sr.class_id, sr.section_id, s.id
     FROM sm_students s
     JOIN student_records sr ON sr.student_id = s.id
-    WHERE sr.academic_id = 4 AND sr.is_default = 1 AND sr.active_status = 1
+    WHERE sr.is_default = 1 AND sr.active_status = 1
       AND sr.is_graduate = 0 AND s.active_status = 0
+      AND sr.class_id IS NOT NULL AND sr.section_id IS NOT NULL
+    ORDER BY sr.academic_id DESC, sr.class_id, sr.section_id
     LIMIT 1`);
   const first = (rows as Array<{ class_id: number; section_id: number; id: number }>)[0];
   if (!first) throw new Error("No mismatched student in the dev database");
   return { classId: first.class_id, sectionId: first.section_id, studentId: first.id };
 }
 
-async function loadStudents(classId: number, sectionId: number, includeInactive: boolean) {
+/**
+ * The academic year the fixture class belongs to.
+ *
+ * Read from the fixture itself rather than from "the active year": after a rollover the active year
+ * is the new one, which legitimately has no pupils yet.
+ */
+async function rosterYear(): Promise<number> {
+  const pool = getPool();
+  const [rows] = await pool.query(`
+    SELECT sr.academic_id
+    FROM sm_students s
+    JOIN student_records sr ON sr.student_id = s.id
+    WHERE sr.is_default = 1 AND sr.active_status = 1
+      AND sr.is_graduate = 0 AND s.active_status = 0
+    ORDER BY sr.academic_id DESC
+    LIMIT 1`);
+  const first = (rows as Array<{ academic_id: number }>)[0];
+  if (!first) throw new Error("No academic year found for the fixture");
+  return first.academic_id;
+}
+
+/**
+ * A prelude pinned to the year that actually holds pupils.
+ *
+ * `loadPeoplePrelude` resolves the **active** year. After a rollover that is the new year, which has
+ * classes and sections but no pupils yet. Pinning `academicId` is not enough on its own:
+ * `resolveSelectedClass` validates the requested class against `allowedClasses`, so the class list
+ * has to come from the same year or the request is silently discarded and the roster falls back to
+ * an empty class in the new year.
+ */
+async function preludeForRosterYear() {
   const provider = await createPeopleProvider({ user: USER, schoolId: 1, staffId: 1 });
-  const { prelude, allowedClasses } = await loadPeoplePrelude(USER, provider);
+  const { prelude } = await loadPeoplePrelude(USER, provider);
+  const academicId = await rosterYear();
+
+  const results = provider.getRepo(ResultsRepository);
+  const allowedClasses = toClassOptions(await results.getClassSections({ schoolId: 1, academicId }));
+
+  /*
+   * The term has to come from the same year as the roster. `getExamTypes` reads the **active** year's
+   * terms, so with the new year active the scan counts were computed against terms that hold no
+   * marks for these pupils — every count read zero.
+   *
+   * Pick the term that actually has results for this year.
+   */
+  const pool = getPool();
+  const [termRows] = await pool.query(
+    `SELECT exam_type_id FROM sm_result_stores
+      WHERE academic_id = ? AND active_status = 1
+      GROUP BY exam_type_id ORDER BY COUNT(*) DESC LIMIT 1`,
+    [academicId]
+  );
+  const examTypeId = (termRows as Array<{ exam_type_id: number }>)[0]?.exam_type_id ?? null;
+
+  return { provider, allowedClasses, prelude: { ...prelude, academicId }, examTypeId };
+}
+
+async function loadStudents(classId: number, sectionId: number, includeInactive: boolean) {
+  const { provider, prelude, allowedClasses } = await preludeForRosterYear();
   return loadPeoplePage({
     user: USER,
     prelude,
     allowedClasses,
     provider,
     url: new URL(
-      `http://x/people?tab=students&classId=${classId}&sectionId=${sectionId}` +
+      `http://x/people?tab=roster&classId=${classId}&sectionId=${sectionId}` +
         (includeInactive ? "&includeInactive=true" : "")
     ),
   });
@@ -59,7 +133,7 @@ describe("inactive students are hidden unless asked for", () => {
     const data = await loadStudents(target.classId, target.sectionId, true);
 
     expect(data.students?.rows.some((row) => row.id === target.studentId)).toBe(true);
-    expect(data.filters.includeInactive).toBe(true);
+    expect(data.filters.tab === "roster" && data.filters.includeInactive).toBe(true);
   }, 60_000);
 
   it("counts the class the same way the roster lists it", async () => {
@@ -76,8 +150,7 @@ describe("inactive students are hidden unless asked for", () => {
 
 describe("action-bar counts describe the class, not the page", () => {
   it("reports class-wide totals on a paginated first page", async () => {
-    const provider = await createPeopleProvider({ user: USER, schoolId: 1, staffId: 1 });
-    const { prelude, allowedClasses } = await loadPeoplePrelude(USER, provider);
+    const { provider, prelude, allowedClasses, examTypeId } = await preludeForRosterYear();
 
     // A class large enough to paginate.
     let picked: Awaited<ReturnType<typeof loadPeoplePage>> | null = null;
@@ -88,7 +161,8 @@ describe("action-bar counts describe the class, not the page", () => {
         allowedClasses,
         provider,
         url: new URL(
-          `http://x/people?tab=students&classId=${option.classId}&sectionId=${option.sectionId}`
+          `http://x/people?tab=roster&classId=${option.classId}&sectionId=${option.sectionId}` +
+            (examTypeId === null ? "" : `&examTypeId=${examTypeId}`)
         ),
       });
       if ((data.students?.activeRosterCount ?? 0) > (data.students?.rows.length ?? 0)) {
@@ -107,8 +181,7 @@ describe("action-bar counts describe the class, not the page", () => {
 
 describe("Publish All is gated on the whole class", () => {
   it("stays closed while any active student is unverified", async () => {
-    const provider = await createPeopleProvider({ user: USER, schoolId: 1, staffId: 1 });
-    const { prelude, allowedClasses } = await loadPeoplePrelude(USER, provider);
+    const { provider, prelude, allowedClasses, examTypeId } = await preludeForRosterYear();
 
     const partial: string[] = [];
     for (const option of allowedClasses.slice(0, 12)) {
@@ -118,7 +191,8 @@ describe("Publish All is gated on the whole class", () => {
         allowedClasses,
         provider,
         url: new URL(
-          `http://x/people?tab=students&classId=${option.classId}&sectionId=${option.sectionId}`
+          `http://x/people?tab=roster&classId=${option.classId}&sectionId=${option.sectionId}` +
+            (examTypeId === null ? "" : `&examTypeId=${examTypeId}`)
         ),
       });
       const c = data.students?.scanCounts;
@@ -139,8 +213,7 @@ describe("Publish All is gated on the whole class", () => {
   }, 120_000);
 
   it("opens when every active student is accounted for", async () => {
-    const provider = await createPeopleProvider({ user: USER, schoolId: 1, staffId: 1 });
-    const { prelude, allowedClasses } = await loadPeoplePrelude(USER, provider);
+    const { provider, prelude, allowedClasses } = await preludeForRosterYear();
 
     let sawComplete = false;
     for (const option of allowedClasses.slice(0, 12)) {
@@ -150,7 +223,7 @@ describe("Publish All is gated on the whole class", () => {
         allowedClasses,
         provider,
         url: new URL(
-          `http://x/people?tab=students&classId=${option.classId}&sectionId=${option.sectionId}`
+          `http://x/people?tab=roster&classId=${option.classId}&sectionId=${option.sectionId}`
         ),
       });
       const c = data.students?.scanCounts;

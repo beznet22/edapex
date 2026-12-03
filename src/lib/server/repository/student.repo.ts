@@ -18,6 +18,8 @@ import {
   studentRecords,
   users,
   smStudentPromotions,
+  smAdmissionCounters,
+  smSchools,
   smFeesMasters,
   smFeesAssigns,
   chatGroups,
@@ -25,6 +27,7 @@ import {
   smAcademicYears,
 } from "$lib/server/db/sms-schema";
 import { BaseRepository } from "./base.repo";
+import { DbError } from "$lib/server/helpers/errors";
 import type { Attendance } from "$lib/schema/result-input";
 import type { NewAttendance, StudentRecord } from "$lib/types/result-types";
 import { hashPwd } from "$lib/server/helpers/utils";
@@ -35,6 +38,25 @@ import type {
   StudentRosterRow,
   StudentStats,
 } from "$lib/server/people/people-types";
+
+/**
+ * A promotion was asked for a pupil with no current enrollment record in the source year.
+ *
+ * Carries a human-readable message rather than being wrapped into a generic `DbInternalError`,
+ * because both callers surface it to a person: the wizard reports which pupil blocked the rollover,
+ * and the AI write tool returns it as an `errorCode`.
+ */
+export class PromotionSourceRecordMissingError extends DbError {
+  constructor(
+    readonly studentId: number,
+    readonly academicId: number
+  ) {
+    super(
+      `Student ${studentId} has no current enrollment record for academic year ${academicId}. ` +
+        `Promoting would create a second current record, so the promotion was refused.`
+    );
+  }
+}
 
 export type StudentDetails = {
   studentId: number;
@@ -107,7 +129,9 @@ export class StudentRepository extends BaseRepository {
    * @param input - Minimal required data for creating a student
    * @returns The existing or newly created student record
    */
-  async createStudentIfNotExists(input: CreateStudentInput): Promise<typeof smStudents.$inferSelect & { studentPassword: string; parentPassword: string | undefined }> {
+  async createStudentIfNotExists(
+    input: CreateStudentInput & { tx?: MySQLDrizzleClient }
+  ): Promise<typeof smStudents.$inferSelect & { studentPassword: string; parentPassword: string | undefined }> {
     const {
       admissionNo,
       firstName,
@@ -126,216 +150,240 @@ export class StudentRepository extends BaseRepository {
       guardiansMobile,
       guardiansEmail,
       siblingAdmissionNo,
+      tx,
     } = input;
 
     // Construct full name from first and last name
     const fullName = `${firstName} ${lastName}`.trim();
-    const finalAdmissionNo = admissionNo ?? (await this.getLastAdmissionNo()) + 1;
     const academicId = input.academicId ?? (await this.getAcademicId());
 
-    // Step 1: Check for existing student email conflicts
-    if (email) {
-      const [existingStudentUser] = await this.db.select().from(users).where(eq(users.email, email)).limit(1);
-      if (existingStudentUser) {
-        throw new Error("USER_EXISTS");
+    /**
+     * One transaction for the whole admission.
+     *
+     * This used to be a bare sequence of statements, which left orphans on any mid-way failure: a
+     * `users` login nobody owns, an `sm_parents` row pointing at nothing, or a student with no
+     * `student_records` enrollment. Registering a whole intake makes that a certainty rather than a
+     * risk, so every row now commits or rolls back together.
+     *
+     * Admission numbers are also minted inside the transaction under a row lock — see
+     * `getNextAdmissionNo`. `MAX(admission_no) + 1` read outside a lock hands the same number to two
+     * concurrent admissions.
+     *
+     * `tx` lets a caller fold the admission into its own transaction. Without it, a test that wraps
+     * this call in `db.transaction` would still commit the admission, because this method would open
+     * and commit a second, nested connection.
+     */
+    const run = async (
+      client: MySQLDrizzleClient
+    ): Promise<typeof smStudents.$inferSelect & { studentPassword: string; parentPassword: string | undefined }> => {
+      const finalAdmissionNo = admissionNo ?? (await this.getNextAdmissionNo(schoolId, client));
+
+      // Step 1: Check for existing student email conflicts
+      if (email) {
+        const [existingStudentUser] = await client.select().from(users).where(eq(users.email, email)).limit(1);
+        if (existingStudentUser) {
+          throw new Error("USER_EXISTS");
+        }
       }
-    }
 
-    let parentId: number | null = null;
-    let parentPassword: string | undefined = undefined;
-    let parentUserId: number | null = null;
+      let parentId: number | null = null;
+      let parentPassword: string | undefined = undefined;
+      let parentUserId: number | null = null;
 
-    // Step 2: Try to find existing parent via sibling or email
-    let existingParentRecord: typeof smParents.$inferSelect | null = null;
+      // Step 2: Try to find existing parent via sibling or email
+      let existingParentRecord: typeof smParents.$inferSelect | null = null;
 
-    if (siblingAdmissionNo) {
-      const results = await this.db
-        .select({
-          parent: smParents,
-        })
-        .from(smStudents)
-        .innerJoin(smParents, eq(smStudents.parentId, smParents.id))
-        .where(eq(smStudents.admissionNo, siblingAdmissionNo))
-        .limit(1);
-      if (results.length > 0) {
-        existingParentRecord = results[0].parent;
+      if (siblingAdmissionNo) {
+        const results = await client
+          .select({
+            parent: smParents,
+          })
+          .from(smStudents)
+          .innerJoin(smParents, eq(smStudents.parentId, smParents.id))
+          .where(eq(smStudents.admissionNo, siblingAdmissionNo))
+          .limit(1);
+        if (results.length > 0) {
+          existingParentRecord = results[0].parent;
+        }
       }
-    }
 
-    if (!existingParentRecord && guardiansEmail) {
-      const [parent] = await this.db
-        .select()
-        .from(smParents)
-        .where(eq(smParents.guardiansEmail, guardiansEmail))
-        .limit(1);
-      if (parent) {
-        existingParentRecord = parent;
+      if (!existingParentRecord && guardiansEmail) {
+        const [parent] = await client
+          .select()
+          .from(smParents)
+          .where(eq(smParents.guardiansEmail, guardiansEmail))
+          .limit(1);
+        if (parent) {
+          existingParentRecord = parent;
+        }
       }
-    }
 
-    if (existingParentRecord) {
-      parentId = existingParentRecord.id;
-      parentUserId = existingParentRecord.userId;
+      if (existingParentRecord) {
+        parentId = existingParentRecord.id;
+        parentUserId = existingParentRecord.userId;
 
-      // Verify if the linked user account actually exists
-      let userExists = false;
-      if (parentUserId) {
-        const [u] = await this.db
+        // Verify if the linked user account actually exists
+        let userExists = false;
+        if (parentUserId) {
+          const [u] = await client
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.id, parentUserId))
+            .limit(1);
+          userExists = !!u;
+        }
+
+        // If no userId or user record is gone, RECOVER/CREATE it
+        if (!userExists) {
+          parentPassword = Math.random().toString(36).slice(-8);
+          const [recoveredUser] = await client
+            .insert(users)
+            .values({
+              fullName: existingParentRecord.guardiansName || guardiansName,
+              email: existingParentRecord.guardiansEmail || guardiansEmail,
+              phoneNumber: existingParentRecord.guardiansMobile || guardiansMobile,
+              password: hashPwd(parentPassword),
+              usertype: "parent",
+              roleId: 3,
+              schoolId,
+              walletBalance: 0,
+              activeStatus: 1,
+            })
+            .$returningId();
+
+          parentUserId = recoveredUser.id;
+          // Update the existing parent record with the new userId
+          await client.update(smParents).set({ userId: parentUserId }).where(eq(smParents.id, parentId!));
+        }
+      } else if (guardiansEmail) {
+        // No smParents record, check if a USER with this email already exists (orphaned user)
+        const [orphanedUser] = await client
           .select({ id: users.id })
           .from(users)
-          .where(eq(users.id, parentUserId))
+          .where(and(eq(users.email, guardiansEmail), eq(users.roleId, 3)))
           .limit(1);
-        userExists = !!u;
+
+        if (orphanedUser) {
+          parentUserId = orphanedUser.id;
+        }
       }
 
-      // If no userId or user record is gone, RECOVER/CREATE it
-      if (!userExists) {
-        parentPassword = Math.random().toString(36).slice(-8);
-        const [recoveredUser] = await this.db
-          .insert(users)
-          .values({
-            fullName: existingParentRecord.guardiansName || guardiansName,
-            email: existingParentRecord.guardiansEmail || guardiansEmail,
-            phoneNumber: existingParentRecord.guardiansMobile || guardiansMobile,
-            password: hashPwd(parentPassword),
-            usertype: "parent",
-            roleId: 3,
-            schoolId,
-            walletBalance: 0,
-            activeStatus: 1,
-          })
-          .$returningId();
+      // Step 3: Create parent record if not found (or link it to orphaned user)
+      if (!parentId) {
+        if (!parentUserId) {
+          parentPassword = Math.random().toString(36).slice(-8);
+          const [newUser] = await client
+            .insert(users)
+            .values({
+              fullName: guardiansName,
+              email: guardiansEmail,
+              phoneNumber: guardiansMobile,
+              password: hashPwd(parentPassword),
+              usertype: "parent",
+              roleId: 3,
+              schoolId,
+              walletBalance: 0,
+              activeStatus: 1,
+            })
+            .$returningId();
+          parentUserId = newUser.id;
+        }
 
-        parentUserId = recoveredUser.id;
-        // Update the existing parent record with the new userId
-        await this.db.update(smParents).set({ userId: parentUserId }).where(eq(smParents.id, parentId!));
-      }
-    } else if (guardiansEmail) {
-      // No smParents record, check if a USER with this email already exists (orphaned user)
-      const [orphanedUser] = await this.db
-        .select({ id: users.id })
-        .from(users)
-        .where(and(eq(users.email, guardiansEmail), eq(users.roleId, 3)))
-        .limit(1);
+        const parentData: Record<string, any> = {
+          guardiansName,
+          guardiansMobile,
+          guardiansEmail,
+          guardiansRelation: guardianRelation,
+          userId: parentUserId,
+          schoolId,
+          academicId,
+          activeStatus: 1,
+        };
 
-      if (orphanedUser) {
-        parentUserId = orphanedUser.id;
-      }
-    }
+        if (guardianRelation === "father") {
+          parentData.fathersName = guardiansName;
+          parentData.fathersMobile = guardiansMobile;
+        } else if (guardianRelation === "mother") {
+          parentData.mothersName = guardiansName;
+          parentData.mothersMobile = guardiansMobile;
+        }
 
-    // Step 3: Create parent record if not found (or link it to orphaned user)
-    if (!parentId) {
-      if (!parentUserId) {
-        parentPassword = Math.random().toString(36).slice(-8);
-        const [newUser] = await this.db
-          .insert(users)
-          .values({
-            fullName: guardiansName,
-            email: guardiansEmail,
-            phoneNumber: guardiansMobile,
-            password: hashPwd(parentPassword),
-            usertype: "parent",
-            roleId: 3,
-            schoolId,
-            walletBalance: 0,
-            activeStatus: 1,
-          })
-          .$returningId();
-        parentUserId = newUser.id;
+        const [newParent] = await client.insert(smParents).values(parentData).$returningId();
+        parentId = newParent.id;
       }
 
-      const parentData: Record<string, any> = {
-        guardiansName,
-        guardiansMobile,
-        guardiansEmail,
-        guardiansRelation: guardianRelation,
-        userId: parentUserId,
-        schoolId,
-        academicId,
-        activeStatus: 1,
-      };
+      // Generate temporary student password
+      const studentPassword = Math.random().toString(36).slice(-8);
 
-      if (guardianRelation === "father") {
-        parentData.fathersName = guardiansName;
-        parentData.fathersMobile = guardiansMobile;
-      } else if (guardianRelation === "mother") {
-        parentData.mothersName = guardiansName;
-        parentData.mothersMobile = guardiansMobile;
-      }
+      // Step 4: Create a User for the student
+      const [user] = await client
+        .insert(users)
+        .values({
+          fullName,
+          email,
+          phoneNumber: mobile,
+          password: hashPwd(studentPassword),
+          usertype: "student",
+          roleId,
+          schoolId,
+          walletBalance: 0,
+          activeStatus: 1,
+        })
+        .$returningId();
 
-      const [newParent] = await this.db.insert(smParents).values(parentData).$returningId();
-      parentId = newParent.id;
-    }
+      // Step 5: Create the Student record
+      const [newStudent] = await client
+        .insert(smStudents)
+        .values({
+          admissionNo: finalAdmissionNo,
+          fullName,
+          firstName,
+          lastName,
+          email,
+          mobile,
+          dateOfBirth,
+          parentId: parentId,
+          userId: user.id,
+          roleId,
+          genderId,
+          studentCategoryId,
+          classId,
+          sectionId,
+          sessionId: academicId,
+          academicId,
+          schoolId,
+          activeStatus: 1,
+        })
+        .$returningId();
 
-    // Generate temporary student password
-    const studentPassword = Math.random().toString(36).slice(-8);
-
-    // Step 4: Create a User for the student
-    const [user] = await this.db
-      .insert(users)
-      .values({
-        fullName,
-        email,
-        phoneNumber: mobile,
-        password: hashPwd(studentPassword),
-        usertype: "student",
-        roleId,
-        schoolId,
-        walletBalance: 0,
-        activeStatus: 1,
-      })
-      .$returningId();
-
-    // Step 5: Create the Student record
-    const [newStudent] = await this.db
-      .insert(smStudents)
-      .values({
-        admissionNo: finalAdmissionNo,
-        fullName,
-        firstName,
-        lastName,
-        email,
-        mobile,
-        dateOfBirth,
-        parentId: parentId,
-        userId: user.id,
-        roleId,
-        genderId,
-        studentCategoryId,
+      // Step 6: Create the Student Record (class enrollment)
+      await client.insert(studentRecords).values({
+        studentId: newStudent.id,
         classId,
         sectionId,
         sessionId: academicId,
         academicId,
         schoolId,
+        isDefault: 1,
+        isPromote: 0,
         activeStatus: 1,
-      })
-      .$returningId();
+      });
 
-    // Step 6: Create the Student Record (class enrollment)
-    await this.db.insert(studentRecords).values({
-      studentId: newStudent.id,
-      classId,
-      sectionId,
-      sessionId: academicId,
-      academicId,
-      schoolId,
-      isDefault: 1,
-      isPromote: 0,
-      activeStatus: 1,
-    });
+      // Return the full student record
+      const [createdStudent] = await client
+        .select()
+        .from(smStudents)
+        .where(eq(smStudents.id, newStudent.id))
+        .limit(1);
 
-    // Return the full student record
-    const [createdStudent] = await this.db
-      .select()
-      .from(smStudents)
-      .where(eq(smStudents.id, newStudent.id))
-      .limit(1);
-
-    return {
-      ...createdStudent,
-      studentPassword,
-      parentPassword,
+      return {
+        ...createdStudent,
+        studentPassword,
+        parentPassword,
+      };
     };
+
+    return tx ? await run(tx) : await this.db.transaction(run);
   }
 
   async getStudentBySiblings() {
@@ -978,11 +1026,19 @@ export class StudentRepository extends BaseRepository {
     previousSectionId: number;
     previousSessionId: number;
     previousRollNumber: number | null;
+    /**
+     * Join an outer transaction instead of opening one.
+     *
+     * Without this, a caller that wraps a promote-then-demote in its own transaction gets the demote
+     * committed on a separate connection — so a rollback restores nothing, and the vacated record is
+     * visible to everyone else mid-flight.
+     */
+    tx?: MySQLDrizzleClient;
   }) {
     return this.withErrorHandling(async () => {
       const { studentId, promotionId, currentClassId, currentSectionId, currentSessionId, previousClassId, previousSectionId, previousSessionId, previousRollNumber } = params;
 
-      await this.db.transaction(async (tx) => {
+      const run = async (tx: MySQLDrizzleClient) => {
         const [currentRecord] = await tx
           .select({ id: studentRecords.id })
           .from(studentRecords)
@@ -1038,7 +1094,11 @@ export class StudentRepository extends BaseRepository {
         await tx
           .delete(smStudentPromotions)
           .where(eq(smStudentPromotions.id, promotionId));
-      });
+      };
+
+      // Same contract as `promoteStudent`: join an existing transaction, or own one.
+      if (params.tx) await run(params.tx);
+      else await this.db.transaction(run);
 
       return { success: true, studentId, previousClassId, previousSectionId, previousSessionId };
     }, "demoteStudent");
@@ -1275,6 +1335,16 @@ export class StudentRepository extends BaseRepository {
 
   /**
    * Promotes a student to a new class/session while preserving history, assigning fees, and updating chat groups.
+   *
+   * `tx` lets a caller run this **inside an existing transaction**, which the year-bootstrap pipeline
+   * requires: that pipeline clones the target year's classes first, and a separate connection cannot
+   * see those uncommitted rows under REPEATABLE-READ. Without it, each promotion also commits on its
+   * own, so a failure halfway through a rollover leaves pupils promoted into a year whose structure
+   * was rolled back.
+   *
+   * `fromAcademicId` pins the year being promoted *out of*. The default is the date-resolved active
+   * year, which is wrong during a rollover: by the time the pipeline runs, the active year may
+   * already be the target.
    */
   async promoteStudent(params: {
     studentId: number;
@@ -1283,13 +1353,15 @@ export class StudentRepository extends BaseRepository {
     sessionId?: number;
     rollNo?: number;
     resultStatus?: string;
+    fromAcademicId?: number;
+    tx?: MySQLDrizzleClient;
   }) {
     return this.withErrorHandling(async () => {
-      const currentAcademicId = await this.getAcademicId();
+      const currentAcademicId = params.fromAcademicId ?? (await this.getAcademicId());
       const targetAcademicId = params.sessionId || currentAcademicId;
       const { studentId, classId, sectionId, rollNo, resultStatus = "PASSED" } = params;
 
-      return await this.db.transaction(async (tx) => {
+      const run = async (tx: MySQLDrizzleClient) => {
         // 1. Fetch current student state for audit log
         const [student] = await tx.select().from(smStudents).where(eq(smStudents.id, studentId)).limit(1);
         if (!student) throw new Error("STUDENT_NOT_FOUND");
@@ -1306,6 +1378,19 @@ export class StudentRepository extends BaseRepository {
           )
           .limit(1);
 
+        /**
+         * A promotion must vacate the pupil's current record. Without one there is nothing to
+         * vacate, so the insert below would create a *second* `is_default = 1` row for the same
+         * year — the exact invariant violation the bootstrap preflight treats as a hard blocker,
+         * and one nothing in the schema prevents (`student_records` has no unique constraint).
+         *
+         * Failing loudly is the only safe option: the caller either has the wrong source year or
+         * the pupil was never enrolled, and both need a human decision.
+         */
+        if (!currentRecord) {
+          throw new PromotionSourceRecordMissingError(studentId, currentAcademicId);
+        }
+
         // 2. Create Audit Record in sm_student_promotions
         await tx.insert(smStudentPromotions).values({
           studentId,
@@ -1321,6 +1406,10 @@ export class StudentRepository extends BaseRepository {
           studentInfo: JSON.stringify(student),
           admissionNumber: student.admissionNo,
           schoolId: student.schoolId,
+          // Records the year the pupil is moving *out of* — the row is discoverable as
+          // "who moved in 2025/2026?". Omitting it let the column default to 1, so every
+          // rollover's audit trail piled into the oldest year.
+          academicId: currentAcademicId,
           createdAt: new Date(),
         });
 
@@ -1435,44 +1524,122 @@ export class StudentRepository extends BaseRepository {
         }
 
         return true;
-      });
-    }, "promoteStudent");
+      };
+
+      // Joining an existing transaction vs owning one. The bootstrap folds every pupil into a
+      // single transaction; the AI write tool still gets its own.
+      return params.tx ? await run(params.tx) : await this.db.transaction(run);
+    }, "promoteStudent", {
+      // Surface this one unchanged: both callers show it to a human, and a generic
+      // `DbInternalError` would hide which pupil blocked the run.
+      passThrough: (error) => error instanceof PromotionSourceRecordMissingError,
+    });
   }
 
+  /**
+   * Next roll number for a class/section **in a given academic year**.
+   *
+   * Reads `student_records`, not `sm_students`. `sm_students.class_id/section_id` are denormalised
+   * and are only rewritten *after* the new record is inserted, so querying them returns last year's
+   * placement — every pupil promoted into a section then computes the same number and they collide.
+   *
+   * Serialised by locking the **class row**, not the max roll row. Locking the max row cannot work in
+   * this flow: a new year starts with zero enrolments, so there is no row to lock and every
+   * concurrent claimer reads `MAX = NULL` and is handed roll 1. The class row always exists, so
+   * `FOR UPDATE` on it queues the claimers instead. Roll numbers are per-year and restart at 1, so
+   * legacy duplicates in older years cannot affect this.
+   */
   private async getNextRollNo(
     classId: number,
     sectionId: number,
     academicId: number,
     tx: MySQLDrizzleClient,
   ): Promise<number> {
+    // Serialisation point. Must be the first statement of this method so every claimer contends on
+    // the same row before reading the max.
+    await tx
+      .select({ id: smClasses.id })
+      .from(smClasses)
+      .where(eq(smClasses.id, classId))
+      .limit(1)
+      .for("update");
+
     const [lastRoll] = await tx
-      .select({ rollNo: smStudents.rollNo })
-      .from(smStudents)
+      .select({ rollNo: studentRecords.rollNo })
+      .from(studentRecords)
       .where(
         and(
-          eq(smStudents.classId, classId),
-          eq(smStudents.sectionId, sectionId),
-          eq(smStudents.academicId, academicId),
+          eq(studentRecords.classId, classId),
+          eq(studentRecords.sectionId, sectionId),
+          eq(studentRecords.academicId, academicId),
+          eq(studentRecords.isDefault, 1),
         ),
       )
-      .orderBy(desc(smStudents.rollNo))
+      // `student_records.roll_no` is a varchar, so a plain DESC would order "9" above "10".
+      .orderBy(desc(sql`CAST(${studentRecords.rollNo} AS UNSIGNED)`))
       .limit(1);
 
-    return (lastRoll?.rollNo ?? 0) + 1;
+    const last = Number.parseInt(lastRoll?.rollNo ?? "", 10);
+    return (Number.isInteger(last) ? last : 0) + 1;
   }
 
   /**
-   * Finds the last admission number and increments it by one.
-   * @returns The last admission number found, or 0 if none exist.
+   * Mints the next admission number inside the caller's transaction, from a monotonic counter.
+   *
+   * **Not `MAX(admission_no) + 1`.** That derives the next number from the pupils themselves, which
+   * fails when a pupil is deleted: remove the child holding 1044 for a data-entry mistake and the next
+   * admission is also 1044. Two children then share a number in the school's history, with only one of
+   * them still in the table. An admission number is written on the register, the report card and the
+   * receipt — it cannot be reclaimed.
+   *
+   * The counter row is read `FOR UPDATE`, so two concurrent admissions serialize here rather than
+   * racing. Because this all runs inside the caller's transaction, a rolled-back admission also rolls
+   * back the increment: the number is simply not consumed.
+   *
+   * Seeded lazily on first use from the highest number the school has already issued, so numbering
+   * continues from where it actually is rather than restarting.
    */
-  private async getLastAdmissionNo(): Promise<number> {
-    const [lastAdmission] = await this.db
-      .select({ admissionNo: smStudents.admissionNo })
-      .from(smStudents)
-      .orderBy(desc(smStudents.admissionNo))
-      .limit(1);
+  private async getNextAdmissionNo(schoolId: number, tx: MySQLDrizzleClient): Promise<number> {
+    // Seed row first, then lock it. Two admissions arriving before the counter exists would both see
+    // no row, both read the same MAX, and both insert — a duplicate. Locking the *school* row first
+    // gives the two callers a single contention point that always exists, whatever the counter's
+    // state. Same reasoning as `getNextRollNo` locking the class row.
+    await tx
+      .select({ id: smSchools.id })
+      .from(smSchools)
+      .where(eq(smSchools.id, schoolId))
+      .limit(1)
+      .for("update");
 
-    return lastAdmission?.admissionNo ?? 0;
+    const [counter] = await tx
+      .select({ lastNo: smAdmissionCounters.lastNo })
+      .from(smAdmissionCounters)
+      .where(eq(smAdmissionCounters.schoolId, schoolId))
+      .limit(1)
+      .for("update");
+
+    if (!counter) {
+      // First admission since the counter table was introduced. `MAX` is read once, under the same
+      // transaction, so the school's numbering continues from where it actually is.
+      const [highest] = await tx
+        .select({ admissionNo: smStudents.admissionNo })
+        .from(smStudents)
+        .where(eq(smStudents.schoolId, schoolId))
+        .orderBy(desc(smStudents.admissionNo))
+        .limit(1);
+
+      const seed = (highest?.admissionNo ?? 0) + 1;
+      await tx.insert(smAdmissionCounters).values({ schoolId, lastNo: seed });
+      return seed;
+    }
+
+    const next = counter.lastNo + 1;
+    await tx
+      .update(smAdmissionCounters)
+      .set({ lastNo: next })
+      .where(eq(smAdmissionCounters.schoolId, schoolId));
+
+    return next;
   }
 
   async searchStudent(query: string, filter?: { classId?: number | null; sectionId?: number | null }) {

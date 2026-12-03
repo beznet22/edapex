@@ -51,11 +51,12 @@ SELECT '2026_11_24_teacher_remarks_metadata',
    SELECT 1 FROM migrations WHERE migration = '2026_11_24_teacher_remarks_metadata'
  );
 
--- Post-verify: expect exactly one row (longtext / YES) and an unchanged row count.
+-- Post-verify. Order matters for Adminer, which shows only the LAST result set of a submission:
+-- the column check is last so it is the one you actually see. Expect one row, longtext / YES.
+SELECT COUNT(*) AS teacher_remarks_rows FROM teacher_remarks;
+
 SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE
   FROM information_schema.COLUMNS
  WHERE TABLE_SCHEMA = DATABASE()
    AND TABLE_NAME   = 'teacher_remarks'
    AND COLUMN_NAME  = 'metadata';
-
-SELECT COUNT(*) AS teacher_remarks_rows FROM teacher_remarks;

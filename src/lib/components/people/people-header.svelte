@@ -1,11 +1,13 @@
 <script lang="ts">
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu";
   import { Button } from "$lib/components/ui/button";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import EllipsisVertical from "@lucide/svelte/icons/ellipsis-vertical";
   import UserPlus from "@lucide/svelte/icons/user-plus";
   import GraduationCap from "@lucide/svelte/icons/graduation-cap";
   import Users from "@lucide/svelte/icons/users";
   import Settings2 from "@lucide/svelte/icons/settings-2";
+  import CalendarPlus from "@lucide/svelte/icons/calendar-plus";
+  import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
   import PeopleSearch from "./people-search.svelte";
 
   let {
@@ -17,6 +19,8 @@
     onManageAssignments,
     onSelfSettings,
     onAddClass,
+    onNewYear,
+    onAdmission,
   }: {
     q: string;
     canManage: boolean;
@@ -26,6 +30,8 @@
     onManageAssignments?: () => void;
     onSelfSettings?: () => void;
     onAddClass?: () => void;
+    onNewYear?: () => void;
+    onAdmission?: () => void;
   } = $props();
 
   const focusRing =
@@ -60,9 +66,15 @@
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
           {#snippet child({ props })}
-            <Button {...props} class="w-full gap-1.5 sm:w-auto">
-              New
-              <ChevronDown class="size-4 opacity-80" />
+            <Button
+              {...props}
+              variant="outline"
+              size="icon"
+              class="self-end sm:self-auto"
+              aria-label="People actions"
+              title="People actions"
+            >
+              <EllipsisVertical class="size-4" />
             </Button>
           {/snippet}
         </DropdownMenu.Trigger>
@@ -87,6 +99,7 @@
             <GraduationCap class="mr-3 size-4 text-muted-foreground" />
             Add student
           </DropdownMenu.Item>
+          <DropdownMenu.Separator class="my-1 h-px bg-border" />
           <DropdownMenu.Item
             disabled={!onManageAssignments}
             onclick={() => onManageAssignments?.()}
@@ -103,6 +116,30 @@
             <Settings2 class="mr-3 size-4 text-muted-foreground" />
             Self-assignment settings
           </DropdownMenu.Item>
+          <DropdownMenu.Separator class="my-1 h-px bg-border" />
+          <DropdownMenu.Group>
+            <DropdownMenu.GroupHeading
+              class="px-3 py-1.5 text-[0.7rem] font-semibold uppercase tracking-wide text-muted-foreground"
+            >
+              Academic year
+            </DropdownMenu.GroupHeading>
+            <DropdownMenu.Item
+              disabled={!onNewYear}
+              onclick={() => onNewYear?.()}
+              class={itemClass}
+            >
+              <CalendarPlus class="mr-3 size-4 text-muted-foreground" />
+              New year
+            </DropdownMenu.Item>
+            <DropdownMenu.Item
+              disabled={!onAdmission}
+              onclick={() => onAdmission?.()}
+              class={itemClass}
+            >
+              <ArrowUpDown class="mr-3 size-4 text-muted-foreground" />
+              Admission
+            </DropdownMenu.Item>
+          </DropdownMenu.Group>
         </DropdownMenu.Content>
       </DropdownMenu.Root>
     {/if}

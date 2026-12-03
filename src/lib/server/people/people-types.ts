@@ -1,6 +1,11 @@
 import type { AuthUser } from "$lib/types/auth-types";
 
-export type PeopleTab = "staff" | "parents" | "students";
+/**
+ * `roster` is a class's current pupils; `students` is the claim pool — every active pupil from the
+ * previous year not yet enrolled in the current one. The distinction is the point: a teacher opening
+ * `students` is claiming children, not reading a roll.
+ */
+export type PeopleTab = "staff" | "parents" | "roster" | "students";
 export type SortDir = "asc" | "desc";
 
 export type StaffStatus = "all" | "active" | "inactive" | "no_email" | "linked" | "unlinked";
@@ -184,7 +189,7 @@ export type ParentFilters = {
 };
 
 export type StudentFilters = {
-  tab: "students";
+  tab: "roster";
   q: string;
   status: "all";
   sort: StudentSort;
@@ -201,7 +206,20 @@ export type StudentFilters = {
   onboarding: boolean;
 };
 
-export type PeopleFilters = StaffFilters | ParentFilters | StudentFilters;
+export type PoolFilters = {
+  tab: "students";
+  q: string;
+  sort: StudentSort;
+  dir: SortDir;
+  page: number;
+  pageSize: number;
+  /** Filter the pool by the class pupils are coming *from*, not by where they are going. */
+  fromClassId: number | null;
+  fromSectionId: number | null;
+  onboarding: boolean;
+};
+
+export type PeopleFilters = StaffFilters | ParentFilters | StudentFilters | PoolFilters;
 
 export type AssignmentConfig = {
   enabled: boolean;
@@ -224,6 +242,8 @@ export type PeopleIdentity = Pick<AuthUser, "id" | "staffId" | "designation" | "
 export type PeoplePageData = {
   tab: PeopleTab;
   canManage: boolean;
+  /** Active academic year, or null when the school has none. Drives the New year wizard. */
+  academic: { id: number; title: string } | null;
   viewer: PeopleViewer;
   filters: PeopleFilters;
   assignment?: AssignmentConfig;
@@ -262,4 +282,36 @@ export type PeoplePageData = {
      */
     publishableIds?: number[];
   };
+  /**
+   * The claim pool — every active pupil from the previous year not yet enrolled in the target year.
+   *
+   * Deliberately a separate key from the roster: `students` used to mean the roster, and the rename
+   * is the whole point of this tab.
+   */
+  pool?: {
+    rows: PoolRow[];
+    total: number;
+    page: number;
+    pageSize: number;
+    /** Classes pupils are coming *from*, for the filter menu. */
+    fromClasses: ClassOption[];
+    fromSelected: ClassOption | null;
+    /** Classes this teacher may claim into. One entry means the picker is skipped. */
+    teachable: { classId: number; sectionId: number; className: string | null; sectionName: string | null }[];
+    /** The years the pool spans. Absent when either is unresolvable. */
+    years: { source: { id: number; title: string }; target: { id: number; title: string } } | null;
+    /** Populated when the pool cannot be shown — missing year, no structure, closed window. */
+    blocked: string | null;
+  };
+};
+
+/** One claimable pupil, as the pool table renders them. */
+export type PoolRow = {
+  studentId: number;
+  fullName: string;
+  admissionNo: number | null;
+  fromClassName: string | null;
+  fromSectionName: string | null;
+  fromClassId: number | null;
+  fromSectionId: number | null;
 };

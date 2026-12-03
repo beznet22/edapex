@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { EXAM_MARK_MAXIMUMS } from "$lib/constants/assessment";
 
-export const categoryEnum = z.enum(["DAYCARE", "NURSERY", "GRADEK", "LOWERBASIC", "MIDDLEBASIC"]);
+export const categoryEnum = z.enum([
+  "DAYCARE",
+  "NURSERY",
+  "GRADEK",
+  "LOWERBASIC",
+  "MIDDLEBASIC",
+  "UPPERBASIC",
+]);
 export type Category = z.infer<typeof categoryEnum>;
 
 const TITLES_BY_CATEGORY: Record<Category, readonly string[]> = {
@@ -10,6 +17,8 @@ const TITLES_BY_CATEGORY: Record<Category, readonly string[]> = {
   LOWERBASIC: ["MTA", "CA", "REPORT", "EXAM"],
   MIDDLEBASIC: ["MTA", "CA", "REPORT", "EXAM"],
   NURSERY: ["CA", "ORAL", "PSYCHO", "HW", "EXAM"],
+  /** Same four-column scheme as MIDDLEBASIC — confirmed against the printed UPPER BASIC log book. */
+  UPPERBASIC: ["MTA", "CA", "REPORT", "EXAM"],
 };
 
 export const schoolSchema = z.object({
@@ -35,7 +44,7 @@ export const studentSchema = z.object({
   term: z.string().describe("The term of the exam"),
   title: z.string().describe("The title of the exam"),
   category: z
-    .enum(["DAYCARE", "NURSERY", "GRADEK", "LOWERBASIC", "MIDDLEBASIC"])
+    .enum(["DAYCARE", "NURSERY", "GRADEK", "LOWERBASIC", "MIDDLEBASIC", "UPPERBASIC"])
     .describe("The category of the student"),
   className: z.string().min(1).describe("The class name of the student"),
   sectionName: z.string().min(1).describe("The section name of the student"),

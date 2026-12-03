@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { createTool, type ToolExecutionContext } from "@mastra/core/tools";
-import { StudentRepository } from "../../../../repository/student.repo";
+import {
+  PromotionSourceRecordMissingError,
+  StudentRepository,
+} from "../../../../repository/student.repo";
 import { TimelineRepository } from "../../../../repository/timeline.repo";
 import {
   validateRoleWhitelist,
@@ -111,6 +114,13 @@ export const promoteStudentLogic = async (
   } catch (error) {
     if (error instanceof WorkspaceMismatchError || error instanceof ForbiddenError) {
       throw error;
+    }
+    if (error instanceof PromotionSourceRecordMissingError) {
+      return {
+        status: "ERROR",
+        errorCode: "SOURCE_RECORD_MISSING",
+        message: error.message,
+      };
     }
     const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
     return {

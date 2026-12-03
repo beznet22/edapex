@@ -6,7 +6,9 @@ import { SettingsService } from "$lib/server/service/settings.service";
 import { canSelfAssign, resolveSelectedClass } from "$lib/server/people/people-access";
 import { parsePeopleParams } from "$lib/server/people/people-params";
 import { countScanStatuses, getScanStatuses, type ScanStatusCounts } from "$lib/server/people/scan/scan-status";
+import { pickCurrentTerm } from "$lib/promotions/term-picker";
 import type { AuthUser } from "$lib/types/auth-types";
+import { loadPool } from "./people-pool-load";
 import {
   createPeopleProvider,
   repositoriesFor,
@@ -37,9 +39,16 @@ export async function loadPeoplePage(input: {
   const shared = input.provider ?? (await createPeopleProvider({ user, schoolId, staffId }));
   const { provider, results, assignments } = repositoriesFor(shared);
 
+  // The New year wizard needs the source year it is rolling over, not just its id.
+  const activeYear = academicId === null ? null : await results.getActiveAcademicYear();
+  const academic = activeYear
+    ? { id: activeYear.id, title: activeYear.title ?? String(activeYear.year) }
+    : null;
+
   let staff: PeoplePageData["staff"];
   let parents: PeoplePageData["parents"];
   let students: PeoplePageData["students"];
+  let pool: PeoplePageData["pool"];
   let assignment: AssignmentConfig | undefined;
 
   if (canManage && filters.tab === "staff") {
@@ -75,7 +84,7 @@ export async function loadPeoplePage(input: {
     });
   }
 
-  if (filters.tab === "students") {
+  if (filters.tab === "roster") {
     const requested =
       filters.classId !== null && filters.sectionId !== null
         ? { classId: filters.classId, sectionId: filters.sectionId }
@@ -90,9 +99,10 @@ export async function loadPeoplePage(input: {
     let total = 0;
     let stats = { total: 0, active: 0, noAdmission: 0 };
 
-    // Terms (exam types) drive scan status. Default to the most recent active term so the Marks
-    // column is populated without the teacher choosing first.
-    const examTypes = academicId !== null ? await results.getExamTypes() : [];
+    // Terms (exam types) drive scan status. Default to the term that is **running today**, read from
+    // the `<MONTH>/<YYYY>` in each title — not the last term by id, which showed July's term in
+    // December.
+    const examTypes = academicId !== null ? await results.getExamTypes(academicId) : [];
     const examTypeOptions = examTypes
       .filter((examType) => examType.id !== null)
       .map((examType) => ({ id: examType.id as number, title: examType.title ?? null }));
@@ -101,9 +111,8 @@ export async function loadPeoplePage(input: {
       filters.examTypeId !== null
         ? examTypeOptions.find((option) => option.id === filters.examTypeId)?.id ?? null
         : null;
-    const selectedExamTypeId =
-      requestedExam ??
-      (examTypeOptions.length > 0 ? examTypeOptions[examTypeOptions.length - 1].id : null);
+    const currentTerm = pickCurrentTerm(examTypeOptions, new Date());
+    const selectedExamTypeId = requestedExam ?? currentTerm.term?.id ?? null;
 
     let scanCounts: ScanStatusCounts | null = null;
     let activeRosterCount = 0;
@@ -185,7 +194,7 @@ export async function loadPeoplePage(input: {
     };
   }
 
-  if (!canManage && filters.tab === "students" && viewer.noClassAssigned) {
+  if (!canManage && filters.tab === "roster" && viewer.noClassAssigned) {
     const enabled = await new SettingsService(schoolId).getTeacherSelfAssignEnabled();
     const eligible = canSelfAssign({
       enabled,
@@ -216,14 +225,20 @@ export async function loadPeoplePage(input: {
     };
   }
 
+  if (filters.tab === "students") {
+    pool = await loadPool(shared, { user, schoolId, staffId, filters });
+  }
+
   return {
     tab: filters.tab,
     canManage,
+    academic,
     viewer,
     filters,
     assignment,
     staff,
     parents,
     students,
+    pool,
   };
 }

@@ -4,6 +4,7 @@ import type {
   ParentStatus,
   PeopleFilters,
   PeopleTab,
+  PoolFilters,
   SortDir,
   StaffFilters,
   StaffSort,
@@ -61,9 +62,24 @@ function normalizeQuery(raw: string | null): string {
   return value.length >= 2 ? value : "";
 }
 
+const TABS = ["staff", "parents", "roster", "students"] as const;
+const STAFF_TABS = ["roster", "students"] as const;
+
+/**
+ * Resolve the requested tab.
+ *
+ * `roster` replaced the old `students` key when the claim pool took that name. An old
+ * `?tab=students` link therefore lands on the pool — the intended meaning of the rename, not a
+ * redirect to preserve.
+ *
+ * A teacher may use **both** `roster` and `students`: claiming is their job, so gating the pool behind
+ * `canManage` would hide the one tab they need. Staff and parents stay admin-only.
+ */
 export function resolveTab(raw: string | null, canManage: boolean): PeopleTab {
-  if (!canManage) return "students";
-  return raw === "staff" || raw === "parents" || raw === "students" ? raw : "staff";
+  const allowed = canManage ? TABS : STAFF_TABS;
+  if (raw !== null && (allowed as readonly string[]).includes(raw)) return raw as PeopleTab;
+  // The landing tab: admins start on staff, teachers on their own roll.
+  return canManage ? "staff" : "roster";
 }
 
 export function parsePeopleParams(input: {
@@ -115,8 +131,25 @@ export function parsePeopleParams(input: {
     return filters;
   }
 
+  if (tab === "students") {
+    const poolFilters: PoolFilters = {
+      tab: "students",
+      q,
+      sort: "name",
+      dir,
+      page,
+      pageSize,
+      // The pool filters by where a pupil comes *from*, so the keys are deliberately distinct from
+      // the roster's `classId`, which means where they are.
+      fromClassId: positiveInt(searchParams.get("fromClassId")),
+      fromSectionId: positiveInt(searchParams.get("fromSectionId")),
+      onboarding,
+    };
+    return poolFilters;
+  }
+
   const filters: StudentFilters = {
-    tab: "students",
+    tab: "roster",
     q,
     status: "all",
     sort: "name",
