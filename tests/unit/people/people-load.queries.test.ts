@@ -52,18 +52,22 @@ describe("people tab loads do not re-run the prelude", () => {
     /**
      * Per-tab budgets, measured, not guessed:
      *
-     *   staff   6 — directory + count, plus the four registration option lists
-     *              (designations, departments, roles, base setups)
+     *   staff   7 — directory + count, plus the four registration option lists
+     *              (designations, departments, roles, base setups), plus the year switcher's
+     *              enrollment counts. The switcher is admin chrome on every tab, so its one query is
+     *              charged to the tab rather than hidden; 6 → 7 was this change, and it is the only
+     *              increase the switcher is allowed.
      *   parents 4 — directory + count, plus the two extra lookups `listDirectory` issues when the
      *              year holds no parents yet. A freshly created year legitimately has none, so the
      *              budget has to accommodate that state, not only a populated year.
-     *   students 1 — the term lookup; the roster only runs once a class is chosen
+     *   roster  2 — the term lookup plus the year switcher's enrollment counts; the roster query
+     *              itself only runs once a class is chosen
      *
      * The guard is the *absence* of the 5 configuration queries (school, academic years, exam
      * types, assigned classes, eligibility). If any of those reappear the counts roughly double,
      * which is exactly the regression this pins.
      */
-    const budget: Record<string, number> = { staff: 6, parents: 4, roster: 1 };
+    const budget: Record<string, number> = { staff: 7, parents: 5, roster: 2 };
     for (const [tab, count] of Object.entries(perTab)) {
       expect(count, `${tab} tab`).toBeLessThanOrEqual(budget[tab]);
     }

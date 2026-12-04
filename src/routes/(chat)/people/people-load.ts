@@ -8,6 +8,7 @@ import { parsePeopleParams } from "$lib/server/people/people-params";
 import { countScanStatuses, getScanStatuses, type ScanStatusCounts } from "$lib/server/people/scan/scan-status";
 import { pickCurrentTerm } from "$lib/promotions/term-picker";
 import type { AuthUser } from "$lib/types/auth-types";
+import { ClaimService } from "$lib/server/promotions/claim.service";
 import { loadPool } from "./people-pool-load";
 import {
   createPeopleProvider,
@@ -273,10 +274,29 @@ export async function loadPeoplePage(input: {
     pool = await loadPool(shared, { user, schoolId, staffId, filters });
   }
 
+  /**
+   * The year switcher's options, oldest first so the list reads chronologically.
+   *
+   * `records` is what makes the choice legible: the active year is the one pupils move *into*, so an
+   * active year showing 0 beside a previous year showing 681 is the rollover working, not a fault.
+   * Without that number the dropdown looks like it does nothing.
+   */
+  const yearRows = await results.getAcademicYears();
+  const enrollment = await new ClaimService(shared).listYearEnrollmentCounts(schoolId);
+  const years = [...yearRows]
+    .sort((a, b) => a.id - b.id)
+    .map((year) => ({
+      id: year.id,
+      title: year.title ?? String(year.year),
+      isActive: year.activeStatus === 1,
+      records: enrollment.get(year.id) ?? 0,
+    }));
+
   return {
     tab: filters.tab,
     canManage,
     academic,
+    years,
     viewer,
     filters,
     assignment,

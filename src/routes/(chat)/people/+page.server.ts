@@ -25,6 +25,7 @@ import {
 } from "./people-student-actions";
 import { preflightNewYearAction, runNewYearAction } from "./people-year-actions";
 import { resolveActiveAcademicIdForRedirect } from "../people-bootstrap";
+import { setActiveYearAction } from "./people-year-switch-actions";
 
 export const load: PageServerLoad = async ({ locals, url, parent }) => {
   if (!locals.user) {
@@ -135,6 +136,11 @@ export const actions: Actions = {
     const result = await deactivateAssignmentAction(locals.user, await request.formData());
     if (!result.ok) return actionFailure(result);
     return { success: true };
+  },
+  setActiveYear: async ({ request, locals }) => {
+    const result = await setActiveYearAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true, yearId: result.yearId };
   },
   selfAssign: async ({ request, locals, cookies }) => {
     const form = await request.formData();

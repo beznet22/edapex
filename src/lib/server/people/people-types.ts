@@ -272,6 +272,17 @@ export type PeoplePageData = {
   canManage: boolean;
   /** Active academic year, or null when the school has none. Drives the New year wizard. */
   academic: { id: number; title: string } | null;
+  /**
+   * Every year, for the header switcher. `records` is what makes the choice legible: the active year
+   * is the one pupils are moved *into*, so an active year showing 0 next to a previous year showing
+   * 681 is the rollover working, not a bug.
+   */
+  years: {
+    id: number;
+    title: string;
+    isActive: boolean;
+    records: number;
+  }[];
   viewer: PeopleViewer;
   filters: PeopleFilters;
   assignment?: AssignmentConfig;

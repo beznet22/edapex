@@ -3,6 +3,7 @@
   import { Button } from "$lib/components/ui/button";
   import UserPlus from "@lucide/svelte/icons/user-plus";
   import ArrowRightLeft from "@lucide/svelte/icons/arrow-right-left";
+  import Info from "@lucide/svelte/icons/info";
   import { Button as Btn } from "$lib/components/ui/button";
   import PeoplePager from "./people-pager.svelte";
   import PeopleSkeleton from "./people-skeleton.svelte";
@@ -115,6 +116,14 @@
 
   const terms = $derived(searchTerms(q));
   const isClaimed = $derived(view === "claimed");
+
+  /**
+   * A target year with no enrolments is the post-New-year state. The pool is still correct — every
+   * pupil in the source year is claimable — but the count looks wrong without context, because the
+   * Claimed tab reads 0 and the pool reads hundreds.
+   */
+  const targetIsEmpty = $derived(claimed.length === 0 && rows.length > 0);
+  const sourceHasPupils = $derived(rows.length > 0);
 
   /** The rows for whichever view is active, filtered and paginated. */
   const poolPage = $derived(
@@ -343,6 +352,24 @@
         </div>
       {/if}
     </div>
+
+    <!--
+      A year with structure but no pupils is the state left by a fresh New year, and it silently
+      changes what the pool means: the target becomes that empty year and every active pupil appears
+      as claimable. Say so, rather than letting the numbers look wrong.
+    -->
+    {#if !isClaimed && targetIsEmpty && sourceHasPupils}
+      <div
+        class="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3 text-sm text-muted-foreground"
+      >
+        <Info class="mt-0.5 size-4 shrink-0" />
+        <p>
+          <span class="font-medium text-foreground">{years?.target.title} has nobody enrolled yet.</span>
+          That is expected straight after New year — pupils move across as teachers claim them. The
+          {total} shown below come from {years?.source.title}.
+        </p>
+      </div>
+    {/if}
 
     <!--
       The summary adapts to the view. "not yet enrolled in" is meaningless on the Claimed tab, where

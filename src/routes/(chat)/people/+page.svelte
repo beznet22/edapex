@@ -463,6 +463,8 @@
         onAdmission={
           data.canManage ? () => void goto("/people/admission") : undefined
         }
+        years={data.years ?? []}
+        activeYearId={data.academic?.id ?? null}
       />
 
       {#if data.viewer.noClassAssigned}

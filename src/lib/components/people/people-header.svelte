@@ -8,6 +8,7 @@
   import CalendarPlus from "@lucide/svelte/icons/calendar-plus";
   import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
   import PeopleSearch from "./people-search.svelte";
+  import YearSwitcher from "./year-switcher.svelte";
 
   let {
     q,
@@ -19,6 +20,8 @@
     onAddClass,
     onNewYear,
     onAdmission,
+    years = [],
+    activeYearId = null,
   }: {
     q: string;
     canManage: boolean;
@@ -29,6 +32,9 @@
     onAddClass?: () => void;
     onNewYear?: () => void;
     onAdmission?: () => void;
+    /** Every year, for the switcher. Empty for teachers, who cannot change it. */
+    years?: { id: number; title: string; isActive: boolean; records: number }[];
+    activeYearId?: number | null;
   } = $props();
 
   const focusRing =
@@ -53,6 +59,10 @@
   </div>
 
   <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+    {#if canManage && years.length > 0}
+      <YearSwitcher {years} activeId={activeYearId} />
+    {/if}
+
     <PeopleSearch value={q} {onSearch} />
 
     {#if onAddClass}
