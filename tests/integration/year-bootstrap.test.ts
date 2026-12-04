@@ -151,7 +151,7 @@ describe("year bootstrap — full run inside a rolled-back transaction", () => {
         });
         idMap = clone.classMap;
 
-        const assignments = await repo.cloneAssignments({
+        const assignments = await repo.cloneOfferings({
           schoolId: SCHOOL_ID,
           sourceAcademicId: SOURCE_YEAR,
           targetAcademicId: year.id,
@@ -194,6 +194,45 @@ describe("year bootstrap — full run inside a rolled-back transaction", () => {
           .from(smAssignSubjects)
           .where(and(eq(smAssignSubjects.academicId, year.id), eq(smAssignSubjects.schoolId, SCHOOL_ID)));
         expect(strayAssignments.length).toBe(assignments.cloned);
+
+        /**
+         * The point of the split: the new year carries the offerings, never the teacher. A cloned
+         * `teacher_id` is what made a teacher open a year holding classes they never chose — and,
+         * because classes are remapped by name, the class their pupils had just left.
+         */
+        const carriedTeachers = await tx
+          .select({ id: smAssignSubjects.id })
+          .from(smAssignSubjects)
+          .where(
+            and(
+              eq(smAssignSubjects.academicId, year.id),
+              sql`${smAssignSubjects.teacherId} IS NOT NULL`
+            )
+          );
+        expect(carriedTeachers).toEqual([]);
+
+        /**
+         * Second pass must add nothing. `seen` is seeded from the target year for exactly this; a
+         * fresh local `Set` re-inserted every offering, and the schema has no unique index to stop it.
+         */
+        const secondPass = await repo.cloneOfferings({
+          schoolId: SCHOOL_ID,
+          sourceAcademicId: SOURCE_YEAR,
+          targetAcademicId: year.id,
+          classMap: clone.classMap,
+          sectionMap: clone.sectionMap,
+          subjectMap: clone.subjectMap,
+          actorId: 1,
+          tx: tx as never,
+        });
+        expect(secondPass.cloned).toBe(0);
+        expect(secondPass.skipped).toBeGreaterThan(0);
+
+        const afterSecondPass = await tx
+          .select({ id: smAssignSubjects.id })
+          .from(smAssignSubjects)
+          .where(and(eq(smAssignSubjects.academicId, year.id), eq(smAssignSubjects.schoolId, SCHOOL_ID)));
+        expect(afterSecondPass.length).toBe(assignments.cloned);
 
         // The scanner reads its columns from here; an empty clone means every scan sees nothing.
         const setups = await tx

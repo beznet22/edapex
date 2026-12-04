@@ -72,14 +72,14 @@
   let createStaffOpen = $state(false);
   let manageOpen = $state(false);
   let manageTeacherId = $state<number | null>(null);
-  let manageStep = $state<"subjects" | "teacher" | "conflicts" | "settings">("subjects");
+  let manageStep = $state<"subjects" | "teacher" | "conflicts">("subjects");
   let selfAssignOpen = $state(false);
   let newYearOpen = $state(false);
   let newStudentOpen = $state(false);
 
   function openManage(
     teacherId: number | null = null,
-    step: "subjects" | "teacher" | "conflicts" | "settings" = "subjects"
+    step: "subjects" | "teacher" | "conflicts" = "subjects"
   ): void {
     manageTeacherId = teacherId;
     manageStep = step;
@@ -454,7 +454,6 @@
         onAddStaff={() => (createStaffOpen = true)}
         onAddStudent={() => (newStudentOpen = true)}
         onManageAssignments={() => openManage()}
-        onSelfSettings={() => openManage(null, "settings")}
         onAddClass={
           data.assignment?.canSelfAssign ? () => (selfAssignOpen = true) : undefined
         }
@@ -470,7 +469,6 @@
         <div class="space-y-3">
           <PeopleTabs {tabs} active={data.tab} onselect={handleTab} />
           <UnassignedEmptyState
-            enabled={data.assignment?.enabled ?? false}
             onboarding={filters.onboarding}
             onAddClass={
               data.assignment?.canSelfAssign ? () => (selfAssignOpen = true) : undefined
@@ -624,7 +622,8 @@
 <SelfAssignDialog
   bind:open={selfAssignOpen}
   classes={data.assignment?.classes ?? []}
-  subjects={data.assignment?.subjects ?? []}
+  offerings={data.assignment?.offerings ?? []}
+  previousPicks={data.assignment?.previousPicks ?? []}
 />
 {#if data.academic}
   <NewYearWizard

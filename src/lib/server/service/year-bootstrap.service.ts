@@ -356,18 +356,16 @@ export class YearBootstrapService {
       );
 
       let targetAcademicId: number;
-      let resumed = false;
       if (existing) {
         /**
          * Re-run. The bootstrap is deliberately repeatable: a second pass picks up pupils who were
          * missed without disturbing anything already done. Earlier versions threw here, which made
          * a follow-up run impossible.
          *
-         * What makes the second pass safe: `cloneStructure` and `cloneAssignments` are idempotent
-         * per row, and stage 5 skips any pupil who already has a current target-year record.
+         * What makes the second pass safe: `cloneStructure` and `cloneOfferings` are idempotent per
+         * row, and stage 5 skips any pupil who already has a current target-year record.
          */
         targetAcademicId = existing.id;
-        resumed = await this.repo.hasStructure(targetAcademicId, tx as MySQLDrizzleClient);
       } else {
         const [inserted] = await tx
           .insert(smAcademicYears)
@@ -385,7 +383,7 @@ export class YearBootstrapService {
         targetAcademicId = inserted.id;
       }
 
-      // 2. Clone structure and carry assignments across.
+      // 2. Clone structure, then the offerings a teacher will claim.
       const clone = await this.repo.cloneStructure({
         schoolId,
         sourceAcademicId,
@@ -394,7 +392,7 @@ export class YearBootstrapService {
         tx: tx as MySQLDrizzleClient,
       });
 
-      const assignments = await this.repo.cloneAssignments({
+      const assignments = await this.repo.cloneOfferings({
         schoolId,
         sourceAcademicId,
         targetAcademicId,

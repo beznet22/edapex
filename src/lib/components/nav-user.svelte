@@ -25,8 +25,12 @@
   import { SelectedClass } from "$lib/context/sync.svelte";
   import { cn } from "$lib/utils/shadcn";
   import { Badge } from "./ui/badge";
+  import ChangePasswordDialog from "./change-password-dialog.svelte";
+  import KeyRoundIcon from "@lucide/svelte/icons/key-round";
 
   let { user, hideDetails = false }: { user?: AuthUser, hideDetails?: boolean } = $props();
+
+  let passwordOpen = $state(false);
 
   const sidebar = useSidebar();
   const userContext = UserContext.fromContext();
@@ -145,6 +149,10 @@
       <UserIcon />
       Profile
     </DropdownMenu.Item>
+    <DropdownMenu.Item onSelect={() => (passwordOpen = true)} class="flex items-center gap-2.5 px-2.5 py-2 min-h-12 rounded-xl cursor-pointer mb-0.5 last:mb-0 transition-all duration-200 hover:bg-primary/10 hover:text-primary text-[13px] font-semibold text-sidebar-foreground/80 focus:bg-primary/10 focus:text-primary focus-visible:outline-none focus:ring-0 focus-visible:ring-0 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:opacity-60">
+      <KeyRoundIcon />
+      Change password
+    </DropdownMenu.Item>
     <DropdownMenu.Item onSelect={() => pwa.toggleFullscreen()} class="flex items-center gap-2.5 px-2.5 py-2 min-h-12 rounded-xl cursor-pointer mb-0.5 last:mb-0 transition-all duration-200 hover:bg-primary/10 hover:text-primary text-[13px] font-semibold text-sidebar-foreground/80 focus:bg-primary/10 focus:text-primary focus-visible:outline-none focus:ring-0 focus-visible:ring-0 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:opacity-60">
       {#if pwa.isFullscreen}
         <MinimizeIcon />
@@ -245,3 +253,4 @@
     </Sidebar.MenuItem>
   </Sidebar.Menu>
 {/if}
+<ChangePasswordDialog bind:open={passwordOpen} />

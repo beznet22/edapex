@@ -4,18 +4,16 @@
   import PeopleEmptyState from "./people-empty-state.svelte";
 
   let {
-    enabled,
     onboarding,
     onAddClass,
   }: {
-    enabled: boolean;
     onboarding: boolean;
     onAddClass?: () => void;
   } = $props();
 
   const description = $derived(
     onboarding
-      ? "Finish setup to unlock chat and files. The rest of the app needs a class, section and subject assignment."
+      ? "Finish setup to unlock chat and files. Pick the classes and subjects you teach to get access to their rosters, chat and files."
       : "The rest of the app needs a class, section and subject assignment."
   );
 </script>
@@ -25,13 +23,17 @@
     <UserRound class="size-5" />
   {/snippet}
   {#snippet action()}
-    {#if enabled && onAddClass}
-      <Button onclick={onAddClass}>
-        Add class
-      </Button>
+    <!--
+      `onAddClass` is only supplied when `canSelfAssign` passes, so its presence is the permission
+      check. There used to be an `enabled` prop here reflecting a settings toggle; that toggle gated
+      the only path a teacher had to their first assignment and defaulted to off, so it is gone and
+      claiming is now the normal route.
+    -->
+    {#if onAddClass}
+      <Button onclick={onAddClass}>Add class</Button>
     {:else}
       <p class="text-xs text-muted-foreground">
-        Ask an administrator to assign you to a class or enable self-assignment.
+        Ask an administrator to assign you to a class.
       </p>
     {/if}
   {/snippet}

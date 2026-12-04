@@ -1,4 +1,5 @@
 import * as schema from "$lib/server/db/schema";
+import { alias } from "drizzle-orm/mysql-core";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { BaseRepository } from "./base.repo";
 import type {
@@ -38,6 +39,133 @@ export class AssignmentReadRepository extends BaseRepository {
         subjectType: row.subjectType === "P" ? "P" : "T",
       }));
     }, "listSubjectOptions");
+  }
+
+  /**
+   * Every offering in a year, keyed for the onboarding picker.
+   *
+   * The 3-step flow needs the subject list for each class the teacher selects, and issuing one query
+   * per class would be a round trip per checkbox. One read, grouped in memory.
+   */
+  async listOfferingsForYear(params: {
+    schoolId: number;
+    academicId: number;
+  }): Promise<
+    {
+      offeringId: number;
+      classId: number | null;
+      sectionId: number | null;
+      subjectId: number | null;
+      subjectName: string | null;
+      teacherId: number | null;
+    }[]
+  > {
+    const { schoolId, academicId } = params;
+    return this.withErrorHandling(async () => {
+      return this.db
+        .select({
+          offeringId: schema.smAssignSubjects.id,
+          classId: schema.smAssignSubjects.classId,
+          sectionId: schema.smAssignSubjects.sectionId,
+          subjectId: schema.smAssignSubjects.subjectId,
+          subjectName: schema.smSubjects.subjectName,
+          teacherId: schema.smAssignSubjects.teacherId,
+        })
+        .from(schema.smAssignSubjects)
+        .leftJoin(schema.smSubjects, eq(schema.smSubjects.id, schema.smAssignSubjects.subjectId))
+        .where(
+          and(
+            eq(schema.smAssignSubjects.schoolId, schoolId),
+            eq(schema.smAssignSubjects.academicId, academicId),
+            eq(schema.smAssignSubjects.activeStatus, 1)
+          )
+        );
+    }, "listOfferingsForYear");
+  }
+
+  /**
+   * Resolve last year's assignments into *this* year's ids, for pre-ticking onboarding.
+   *
+   * Class, section and subject ids are per academic year — `CRECHE` is 12 in the source year and 757
+   * in the target — so returning the source ids would produce picks that never match an offering and
+   * leave every checkbox empty. Names are cloned verbatim, so they are the join key.
+   *
+   * Section names are *not* unique within a year: the target holds `A` twice, once cloned and once
+   * created with UPPER BASIC 7. The join therefore goes through `sm_class_sections`, which pairs a
+   * class with its own sections, and each side keeps a distinct alias so the source and target rows
+   * do not collapse into one another.
+   */
+  async resolvePreviousPicks(params: {
+    schoolId: number;
+    sourceAcademicId: number;
+    targetAcademicId: number;
+    staffId: number;
+  }): Promise<{ classId: number; sectionId: number; subjectId: number }[]> {
+    const { schoolId, sourceAcademicId, targetAcademicId, staffId } = params;
+    return this.withErrorHandling(async () => {
+      const srcClass = alias(schema.smClasses, "src_class");
+      const tgtClass = alias(schema.smClasses, "tgt_class");
+      const srcSection = alias(schema.smSections, "src_section");
+      const tgtSection = alias(schema.smSections, "tgt_section");
+      const srcSubject = alias(schema.smSubjects, "src_subject");
+      const tgtSubject = alias(schema.smSubjects, "tgt_subject");
+
+      const rows = await this.db
+        .selectDistinct({
+          classId: tgtClass.id,
+          sectionId: tgtSection.id,
+          subjectId: tgtSubject.id,
+        })
+        .from(schema.smAssignSubjects)
+        .innerJoin(srcClass, eq(srcClass.id, schema.smAssignSubjects.classId))
+        .innerJoin(srcSection, eq(srcSection.id, schema.smAssignSubjects.sectionId))
+        .innerJoin(srcSubject, eq(srcSubject.id, schema.smAssignSubjects.subjectId))
+        // The same class by name, in the target year.
+        .innerJoin(
+          tgtClass,
+          and(
+            eq(tgtClass.academicId, targetAcademicId),
+            eq(tgtClass.className, srcClass.className)
+          )
+        )
+        // The target section belonging to *that* class — this is what disambiguates the two `A` rows.
+        .innerJoin(
+          schema.smClassSections,
+          and(
+            eq(schema.smClassSections.classId, tgtClass.id),
+            eq(schema.smClassSections.academicId, targetAcademicId),
+            eq(schema.smClassSections.activeStatus, 1)
+          )
+        )
+        .innerJoin(
+          tgtSection,
+          and(
+            eq(tgtSection.id, schema.smClassSections.sectionId),
+            eq(tgtSection.sectionName, srcSection.sectionName)
+          )
+        )
+        .innerJoin(
+          tgtSubject,
+          and(
+            eq(tgtSubject.academicId, targetAcademicId),
+            eq(tgtSubject.subjectCode, srcSubject.subjectCode)
+          )
+        )
+        .where(
+          and(
+            eq(schema.smAssignSubjects.schoolId, schoolId),
+            eq(schema.smAssignSubjects.academicId, sourceAcademicId),
+            eq(schema.smAssignSubjects.teacherId, staffId),
+            eq(schema.smAssignSubjects.activeStatus, 1)
+          )
+        );
+
+      return rows
+        .filter(
+          (row): row is { classId: number; sectionId: number; subjectId: number } =>
+            row.classId !== null && row.sectionId !== null && row.subjectId !== null
+        );
+    }, "resolvePreviousPicks");
   }
 
   async listOfferings(params: {

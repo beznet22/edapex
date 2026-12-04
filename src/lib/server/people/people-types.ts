@@ -231,13 +231,31 @@ export type PoolFilters = {
 
 export type PeopleFilters = StaffFilters | ParentFilters | StudentFilters | PoolFilters;
 
+/** One claimable class+subject pair in the active year. `taken` means another teacher holds it. */
+export type OfferingOption = {
+  offeringId: number;
+  classId: number;
+  sectionId: number;
+  subjectId: number;
+  subjectName: string | null;
+  taken: boolean;
+};
+
+/** A class+subject the teacher held last year, used only to pre-tick the picker. */
+export type PreviousPick = {
+  classId: number;
+  sectionId: number;
+  subjectId: number;
+};
+
 export type AssignmentConfig = {
-  enabled: boolean;
   canSelfAssign: boolean;
   subjects: SubjectOption[];
   classes: ClassOption[];
   conflicts: ConflictGroup[];
   offeringCount: number;
+  offerings: OfferingOption[];
+  previousPicks: PreviousPick[];
 };
 
 export type PeopleViewer = {

@@ -1,4 +1,5 @@
 import * as schema from "$lib/server/db/schema";
+import type { MySQLDrizzleClient } from "./base.repo";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   AssignmentConflictError,
@@ -176,6 +177,87 @@ export class AssignmentRepository extends LegacyAssignmentRepository {
     );
   }
 
+  /**
+   * Claim several classes in one submission.
+   *
+   * Onboarding is one event, not one per class: a teacher who takes MIDDLE BASIC 4A and 4B would
+   * otherwise have to complete the flow, become non-eligible (`activeAssignments === 0` fails), and
+   * then have no way to claim the second — which is the state that left teachers half-configured.
+   *
+   * Runs inside a single transaction, so a conflict on class three leaves nothing stamped from
+   * classes one and two.
+   */
+  async selfAssignMany(params: {
+    schoolId: number;
+    academicId: number;
+    staffId: number;
+    picks: { classId: number; sectionId: number; subjectIds: number[] }[];
+    actorId: number;
+    /** Pass the caller's transaction so a rollback around the whole flow contains these writes. */
+    tx?: MySQLDrizzleClient;
+  }): Promise<{ assigned: number; alreadyAssigned: number }> {
+    const { schoolId, academicId, staffId, picks, actorId, tx } = params;
+    return this.withErrorHandling(
+      async () => {
+        const run = async (client: MySQLDrizzleClient) => {
+          let assigned = 0;
+          let alreadyAssigned = 0;
+
+          for (const pick of picks) {
+            for (const subjectId of normalizeIds(pick.subjectIds)) {
+              const rows = await client
+                .select({
+                  id: schema.smAssignSubjects.id,
+                  teacherId: schema.smAssignSubjects.teacherId,
+                })
+                .from(schema.smAssignSubjects)
+                .where(
+                  and(
+                    eq(schema.smAssignSubjects.schoolId, schoolId),
+                    eq(schema.smAssignSubjects.academicId, academicId),
+                    eq(schema.smAssignSubjects.classId, pick.classId),
+                    eq(schema.smAssignSubjects.sectionId, pick.sectionId),
+                    eq(schema.smAssignSubjects.subjectId, subjectId),
+                    eq(schema.smAssignSubjects.activeStatus, 1)
+                  )
+                )
+                .for("update");
+
+              if (rows.length > 1) throw new AssignmentConflictError();
+
+              const row = rows[0];
+              if (!row) {
+                // Only offerings that already exist may be claimed; see `selfAssign`.
+                throw new AssignmentConflictError(
+                  "That subject is not offered for this class. Ask an administrator to add it."
+                );
+              }
+              if (row.teacherId === staffId) {
+                alreadyAssigned += 1;
+              } else if (row.teacherId !== null) {
+                throw new AssignmentConflictError(
+                  "This subject is already assigned to another teacher. Ask an administrator to resolve it."
+                );
+              } else {
+                await client
+                  .update(schema.smAssignSubjects)
+                  .set({ teacherId: staffId, updatedBy: actorId })
+                  .where(eq(schema.smAssignSubjects.id, row.id));
+                assigned += 1;
+              }
+            }
+          }
+
+          return { assigned, alreadyAssigned };
+        };
+
+        return tx ? run(tx) : this.db.transaction(run);
+      },
+      "selfAssignMany",
+      { passThrough: passAssignmentErrors }
+    );
+  }
+
   async selfAssign(params: {
     schoolId: number;
     academicId: number;
@@ -218,18 +300,14 @@ export class AssignmentRepository extends LegacyAssignmentRepository {
 
             const row = rows[0];
             if (!row) {
-              await tx.insert(schema.smAssignSubjects).values({
-                schoolId,
-                academicId,
-                classId,
-                sectionId,
-                subjectId,
-                teacherId: staffId,
-                activeStatus: 1,
-                createdBy: actorId,
-                updatedBy: actorId,
-              });
-              assigned += 1;
+              /**
+               * A teacher may only claim an offering that already exists. Without this, a crafted
+               * submission could manufacture a class-subject pair the admin never configured, and
+               * the timetable would then disagree with the school's own structure.
+               */
+              throw new AssignmentConflictError(
+                "That subject is not offered for this class. Ask an administrator to add it."
+              );
             } else if (row.teacherId === staffId) {
               alreadyAssigned += 1;
             } else if (row.teacherId !== null) {

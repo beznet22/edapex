@@ -16,7 +16,6 @@ import {
   deactivateAssignmentAction,
   resolveConflictAction,
   selfAssignAction,
-  setSelfAssignEnabledAction,
 } from "./people-assignment-actions";
 import { actionFailure } from "./people-action-context";
 import {
@@ -25,6 +24,7 @@ import {
   updateStudentAction,
 } from "./people-student-actions";
 import { preflightNewYearAction, runNewYearAction } from "./people-year-actions";
+import { resolveActiveAcademicIdForRedirect } from "../people-bootstrap";
 
 export const load: PageServerLoad = async ({ locals, url, parent }) => {
   if (!locals.user) {
@@ -111,11 +111,6 @@ export const actions: Actions = {
     if (!result.ok) return actionFailure(result);
     return { success: true };
   },
-  setSelfAssignEnabled: async ({ request, locals }) => {
-    const result = await setSelfAssignEnabledAction(locals.user, await request.formData());
-    if (!result.ok) return actionFailure(result);
-    return { success: true };
-  },
   createOfferings: async ({ request, locals }) => {
     const result = await createOfferingsAction(locals.user, await request.formData());
     if (!result.ok) return actionFailure(result);
@@ -146,26 +141,73 @@ export const actions: Actions = {
     const result = await selfAssignAction(locals.user, form);
     if (!result.ok) return actionFailure(result);
 
-    const classId = Number(form.get("classId"));
-    const sectionId = Number(form.get("sectionId"));
-    const className = typeof form.get("className") === "string" ? String(form.get("className")) : null;
-    const sectionName =
-      typeof form.get("sectionName") === "string" ? String(form.get("sectionName")) : null;
-    const academicId = Number(form.get("academicId"));
+    /**
+     * The cookie holds the class the workspace opens on. Onboarding may claim several classes at
+     * once, so it comes from the submitted payload rather than being re-derived — and falls back to
+     * the first pick when only the legacy single-class fields are present.
+     */
+    const classesJson = form.get("classes");
+    let first: { classId: number; sectionId: number; className: string | null; sectionName: string | null } | null =
+      null;
 
-    if (Number.isInteger(classId) && Number.isInteger(sectionId) && Number.isInteger(academicId)) {
-      cookies.set("selected-class", JSON.stringify({
-        classId,
-        sectionId,
-        academicId,
-        className,
-        sectionName,
-      }), {
-        path: "/",
-        httpOnly: true,
-        sameSite: "lax",
-        maxAge: 60 * 60 * 24 * 365,
-      });
+    if (typeof classesJson === "string" && classesJson !== "") {
+      try {
+        const parsed: unknown = JSON.parse(classesJson);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const head = parsed[0] as Record<string, unknown>;
+          const classId = Number(head.classId);
+          const sectionId = Number(head.sectionId);
+          if (Number.isInteger(classId) && Number.isInteger(sectionId)) {
+            first = {
+              classId,
+              sectionId,
+              className: typeof head.className === "string" ? head.className : null,
+              sectionName: typeof head.sectionName === "string" ? head.sectionName : null,
+            };
+          }
+        }
+      } catch {
+        first = null;
+      }
+    }
+
+    if (!first) {
+      const classId = Number(form.get("classId"));
+      const sectionId = Number(form.get("sectionId"));
+      if (Number.isInteger(classId) && Number.isInteger(sectionId)) {
+        first = {
+          classId,
+          sectionId,
+          className: typeof form.get("className") === "string" ? String(form.get("className")) : null,
+          sectionName:
+            typeof form.get("sectionName") === "string" ? String(form.get("sectionName")) : null,
+        };
+      }
+    }
+
+    /**
+     * `academicId` is resolved by the action from the active year; reading it from the form let a
+     * stale submission stamp a cookie for a year that is no longer current.
+     */
+    const academicId = await resolveActiveAcademicIdForRedirect(locals.user?.schoolId ?? 1);
+
+    if (first && academicId !== null) {
+      cookies.set(
+        "selected-class",
+        JSON.stringify({
+          classId: first.classId,
+          sectionId: first.sectionId,
+          academicId,
+          className: first.className,
+          sectionName: first.sectionName,
+        }),
+        {
+          path: "/",
+          httpOnly: true,
+          sameSite: "lax",
+          maxAge: 60 * 60 * 24 * 365,
+        }
+      );
     }
 
     return { success: true };

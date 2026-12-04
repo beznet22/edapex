@@ -58,6 +58,18 @@ export function canAccessPeople(user: PeopleUser): boolean {
   return typeof user?.staffId === "number" && user.staffId > 0;
 }
 
+/**
+ * Coordinators oversee classes they do not teach.
+ *
+ * Onboarding exists to attach a teacher to the subjects they will mark; a coordinator has nothing to
+ * claim, so the flow is the wrong shape for them and leaves them stuck behind a picker with no valid
+ * answer. They are exempted from the unassigned redirect and keep the class-scope workspace resolver
+ * (`class-scope.ts`), which gives them sight of a class without owning its subjects.
+ */
+export function isCoordinator(user: PeopleUser): boolean {
+  return user?.designation === "coordinator";
+}
+
 export function allowedTabs(user: PeopleUser): PeopleTab[] {
   // `roster` is the class roll; `students` is the claim pool. A teacher needs both: one to read,
   // one to claim from.
@@ -99,15 +111,26 @@ export function resolveSelectedClass(
   return null;
 }
 
+/**
+ * Who may attach themselves to an offering.
+ *
+ * There used to be a `sm_general_settings.auto_approve` flag here, gating the whole flow. It was
+ * removed because it gated the *only* path that could ever create a teacher's first assignment — and
+ * it defaulted to `0`, so a fresh year left every teacher unable to complete onboarding until an admin
+ * found a switch buried in a dialog. Claiming your own offerings is now the normal path, not a
+ * privilege.
+ *
+ * `activeAssignments === 0` is kept deliberately: it is what makes onboarding a one-shot bootstrap.
+ * A teacher who already holds subjects changes them through "Manage assignments" or by asking an
+ * administrator, not by silently claiming more.
+ */
 export function canSelfAssign(input: {
-  enabled: boolean;
   isAdminOrIt: boolean;
   staffId: number | null;
   activeAssignments: number;
   staffActive: boolean;
 }): boolean {
   return (
-    input.enabled &&
     !input.isAdminOrIt &&
     typeof input.staffId === "number" &&
     input.staffId > 0 &&

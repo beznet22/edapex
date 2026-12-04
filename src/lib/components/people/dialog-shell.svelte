@@ -73,12 +73,13 @@
 
     {#if footer}
       <!--
-        The footer keeps a divider, unlike the header: the body scrolls under it, and without an edge
-        the last field's text runs straight into the buttons. Muted to `border/60` so it reads as a
-        boundary rather than a rule.
+        Flat footer: no rule and no tinted strip. The body is `flex-1 min-h-0 overflow-y-auto` and this
+        is `shrink-0`, so the body is clipped at its own bounds and content never paints underneath —
+        an edge here was decoration, not a scroll affordance. `pt-1` keeps the buttons off the last
+        field without rebuilding the bar that made these dialogs look dated.
       -->
       <Dialog.Footer
-        class="shrink-0 flex-col-reverse gap-2 border-t border-border/60 bg-popover px-4 py-3 sm:flex-row sm:justify-end sm:px-6"
+        class="shrink-0 flex-col-reverse gap-2 px-4 pb-4 pt-1 sm:flex-row sm:justify-end sm:px-6"
       >
         {@render footer()}
       </Dialog.Footer>

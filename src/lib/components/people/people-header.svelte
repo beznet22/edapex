@@ -5,7 +5,6 @@
   import UserPlus from "@lucide/svelte/icons/user-plus";
   import GraduationCap from "@lucide/svelte/icons/graduation-cap";
   import Users from "@lucide/svelte/icons/users";
-  import Settings2 from "@lucide/svelte/icons/settings-2";
   import CalendarPlus from "@lucide/svelte/icons/calendar-plus";
   import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
   import PeopleSearch from "./people-search.svelte";
@@ -17,7 +16,6 @@
     onAddStaff,
     onAddStudent,
     onManageAssignments,
-    onSelfSettings,
     onAddClass,
     onNewYear,
     onAdmission,
@@ -28,7 +26,6 @@
     onAddStaff?: () => void;
     onAddStudent?: () => void;
     onManageAssignments?: () => void;
-    onSelfSettings?: () => void;
     onAddClass?: () => void;
     onNewYear?: () => void;
     onAdmission?: () => void;
@@ -107,14 +104,6 @@
           >
             <Users class="mr-3 size-4 text-muted-foreground" />
             Manage assignments
-          </DropdownMenu.Item>
-          <DropdownMenu.Item
-            disabled={!onSelfSettings}
-            onclick={() => onSelfSettings?.()}
-            class={itemClass}
-          >
-            <Settings2 class="mr-3 size-4 text-muted-foreground" />
-            Self-assignment settings
           </DropdownMenu.Item>
           <DropdownMenu.Separator class="my-1 h-px bg-border" />
           <DropdownMenu.Group>

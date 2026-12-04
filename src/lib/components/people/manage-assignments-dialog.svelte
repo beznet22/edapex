@@ -10,7 +10,6 @@
   import ClassSubjectStep from "./class-subject-step.svelte";
   import AssignTeacherStep from "./assign-teacher-step.svelte";
   import ConflictPanel from "./conflict-panel.svelte";
-  import AssignmentToggle from "./assignment-toggle.svelte";
   import {
     numberField,
     submitPeopleAction,
@@ -39,10 +38,10 @@
   }: {
     open?: boolean;
     presetTeacherId?: number | null;
-    initialStep?: "subjects" | "teacher" | "conflicts" | "settings";
+    initialStep?: "subjects" | "teacher" | "conflicts";
   } = $props();
 
-  let step = $state<"subjects" | "teacher" | "conflicts" | "settings">("subjects");
+  let step = $state<"subjects" | "teacher" | "conflicts">("subjects");
   let config = $state<AssignmentConfig | null>(null);
   let loading = $state(false);
   let error = $state<string | null>(null);
@@ -205,7 +204,7 @@
 >
 
     <div class="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 scrollbar-hide">
-      {#each [["subjects", "Class subjects"], ["teacher", "Assign teacher"], ["conflicts", "Conflicts"], ["settings", "Settings"]] as [key, label]}
+      {#each [["subjects", "Class subjects"], ["teacher", "Assign teacher"], ["conflicts", "Conflicts"]] as [key, label]}
         <Button
           variant={step === key ? "default" : "ghost"}
           size="sm"
@@ -270,8 +269,6 @@
 
     {:else if step === "conflicts"}
       <ConflictPanel conflicts={config.conflicts} labels={className} />
-    {:else}
-      <AssignmentToggle enabled={config.enabled} />
     {/if}
 
   {#snippet footer()}

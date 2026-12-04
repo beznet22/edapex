@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { getDatabase } from "$lib/server/db";
 import { smAcademicYears, smAssignSubjects } from "$lib/server/db/sms-schema";
-import { isAdminOrIt, shouldRedirectToPeople } from "$lib/server/people/people-access";
+import { isAdminOrIt, isCoordinator, shouldRedirectToPeople } from "$lib/server/people/people-access";
 import type { AuthUser } from "$lib/types/auth-types";
 
 /**
@@ -86,7 +86,12 @@ export async function resolveBootstrapDecision(input: {
     typeof user.staffId === "number" && user.staffId > 0 ? user.staffId : null;
   const admin = isAdminOrIt(user);
 
-  if (!staffId || admin) {
+  /**
+   * Coordinators are exempt alongside admins: they oversee classes they do not teach, so the
+   * onboarding picker has no valid answer for them. Sending them there would trap them on `/people`
+   * with nothing to submit, which is worse than leaving their workspace as it is.
+   */
+  if (!staffId || admin || isCoordinator(user)) {
     return { isUnassigned: false, redirectToPeople: false, hasActiveYear: true };
   }
 

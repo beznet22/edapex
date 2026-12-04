@@ -691,8 +691,21 @@ export class YearBootstrapRepository extends BaseRepository {
     return { classMap, sectionMap, subjectMap, counts };
   }
 
-  /** Clone teacher assignments, deduping on the 5-tuple the schema does not protect. */
-  async cloneAssignments(params: {
+  /**
+   * Clone the *offerings* for the new year — which subjects each class teaches — without carrying
+   * the teacher across.
+   *
+   * `sm_assign_subjects` holds two different things behind one row: an offering ("this class teaches
+   * this subject", `teacher_id IS NULL`) and an assignment ("this teacher teaches it"). Only the first
+   * is a property of the curriculum and belongs to the year; the second is a staffing decision that a
+   * person has to make.
+   *
+   * Copying `teacher_id` is what made teachers open a new year holding classes they never chose — and
+   * because `cloneStructure` remaps classes *by name*, they kept the class their pupils had just left.
+   * The teacher now claims their own offering during onboarding, which is the only place a teacher is
+   * attached to a subject for the year.
+   */
+  async cloneOfferings(params: {
     schoolId: number;
     sourceAcademicId: number;
     targetAcademicId: number;
@@ -716,7 +729,30 @@ export class YearBootstrapRepository extends BaseRepository {
         )
       );
 
-    const seen = new Set<string>();
+    /**
+     * Seeded from the target year so a resumed run skips what is already there. Without this the
+     * `seen` set only deduped within a single call, so a second run re-inserted every offering —
+     * the schema has no unique index to stop it, because `(school, academic, class, section, subject)`
+     * was never declared unique.
+     */
+    const existing = await tx
+      .select({
+        classId: smAssignSubjects.classId,
+        sectionId: smAssignSubjects.sectionId,
+        subjectId: smAssignSubjects.subjectId,
+      })
+      .from(smAssignSubjects)
+      .where(
+        and(
+          eq(smAssignSubjects.academicId, targetAcademicId),
+          eq(smAssignSubjects.schoolId, schoolId),
+          eq(smAssignSubjects.activeStatus, 1)
+        )
+      );
+
+    const seen = new Set<string>(
+      existing.map((row) => `${row.classId ?? 0}:${row.sectionId ?? 0}:${row.subjectId ?? 0}`)
+    );
     let cloned = 0;
     let skipped = 0;
 
@@ -729,6 +765,8 @@ export class YearBootstrapRepository extends BaseRepository {
         continue;
       }
 
+      // The key no longer includes the teacher, so two source teachers on one subject both collapse
+      // into the single offering the new year needs — which is correct now that nobody is carried.
       const key = `${classId}:${sectionId ?? 0}:${subjectId}`;
       if (seen.has(key)) {
         skipped += 1;
@@ -737,7 +775,7 @@ export class YearBootstrapRepository extends BaseRepository {
       seen.add(key);
 
       await tx.insert(smAssignSubjects).values({
-        teacherId: row.teacherId,
+        teacherId: null,
         classId,
         sectionId,
         subjectId,

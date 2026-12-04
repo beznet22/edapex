@@ -62,17 +62,15 @@ describe("toggle mapping", () => {
 
 describe("self-assign eligibility", () => {
   const base = {
-    enabled: true,
     isAdminOrIt: false,
     staffId: 9,
     activeAssignments: 0,
     staffActive: true,
   };
 
-  it("allows only enabled non-managers with zero assignments", () => {
+  it("allows only non-managers with zero assignments", () => {
     expect(canSelfAssign(base)).toBe(true);
     expect(canSelfAssign({ ...base, activeAssignments: 2 })).toBe(false);
-    expect(canSelfAssign({ ...base, enabled: false })).toBe(false);
     expect(canSelfAssign({ ...base, isAdminOrIt: true })).toBe(false);
   });
 });

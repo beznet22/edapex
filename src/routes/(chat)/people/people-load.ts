@@ -195,9 +195,7 @@ export async function loadPeoplePage(input: {
   }
 
   if (!canManage && filters.tab === "roster" && viewer.noClassAssigned) {
-    const enabled = await new SettingsService(schoolId).getTeacherSelfAssignEnabled();
     const eligible = canSelfAssign({
-      enabled,
       isAdminOrIt: false,
       staffId,
       activeAssignments: 0,
@@ -206,6 +204,9 @@ export async function loadPeoplePage(input: {
 
     let classes: ClassOption[] = [];
     let subjects: AssignmentConfig["subjects"] = [];
+    let offerings: AssignmentConfig["offerings"] = [];
+    let previousPicks: AssignmentConfig["previousPicks"] = [];
+
     if (eligible && academicId !== null) {
       const [classRows, subjectRows] = await Promise.all([
         results.getClassSections({ schoolId, academicId }),
@@ -213,15 +214,58 @@ export async function loadPeoplePage(input: {
       ]);
       classes = toClassOptions(classRows);
       subjects = subjectRows;
+
+      /**
+       * The year before the active one, by id. The source year is what carries last year's choices,
+       * and it is only used to *pre-tick* checkboxes — the teacher still confirms every box.
+       */
+      const years = await results.getAcademicYears();
+      const previous = years
+        .filter((year) => year.id !== academicId)
+        .sort((a, b) => b.id - a.id)
+        .find((year) => year.id < academicId);
+
+      const [offeringRows, resolvedPicks] = await Promise.all([
+        assignments.listOfferingsForYear({ schoolId, academicId }),
+        previous === undefined || staffId === null
+          ? Promise.resolve([])
+          : assignments.resolvePreviousPicks({
+              schoolId,
+              sourceAcademicId: previous.id,
+              targetAcademicId: academicId,
+              staffId,
+            }),
+      ]);
+
+      offerings = offeringRows
+        .filter(
+          (row): row is typeof row & { classId: number; sectionId: number; subjectId: number } =>
+            row.classId !== null && row.sectionId !== null && row.subjectId !== null
+        )
+        .map((row) => ({
+          offeringId: row.offeringId,
+          classId: row.classId,
+          sectionId: row.sectionId,
+          subjectId: row.subjectId,
+          subjectName: row.subjectName,
+          taken: row.teacherId !== null,
+        }));
+
+      /**
+       * Assigned to the outer binding. Declaring `previousPicks` in the destructure above shadowed
+       * it, so the value never left this block and every checkbox started empty.
+       */
+      previousPicks = resolvedPicks;
     }
 
     assignment = {
-      enabled,
       canSelfAssign: eligible,
       subjects,
       classes,
       conflicts: [],
-      offeringCount: 0,
+      offeringCount: offerings.length,
+      offerings,
+      previousPicks,
     };
   }
 

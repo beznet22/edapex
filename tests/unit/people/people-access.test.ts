@@ -111,19 +111,17 @@ describe("class resolution", () => {
 
 describe("self-assign eligibility", () => {
   const eligible = {
-    enabled: true,
     isAdminOrIt: false,
     staffId: 7,
     activeAssignments: 0,
     staffActive: true,
   };
 
-  it("accepts an enabled non-manager with no assignments", () => {
+  it("accepts a non-manager with no assignments", () => {
     expect(canSelfAssign(eligible)).toBe(true);
   });
 
-  it("rejects disabled, manager, missing staff, inactive staff or existing assignments", () => {
-    expect(canSelfAssign({ ...eligible, enabled: false })).toBe(false);
+  it("rejects manager, missing staff, inactive staff or existing assignments", () => {
     expect(canSelfAssign({ ...eligible, isAdminOrIt: true })).toBe(false);
     expect(canSelfAssign({ ...eligible, staffId: null })).toBe(false);
     expect(canSelfAssign({ ...eligible, staffActive: false })).toBe(false);
