@@ -160,8 +160,15 @@ async function deleteYear(connection, yearId, argv, dryRun) {
     { what: "pupils whose home year is this", rows: Number(pupils[0].n) },
   ]);
 
+  /**
+   * The **newest** survivor becomes the fallback, not the oldest.
+   *
+   * A school rolls forward: after deleting the year just created, the one to go back to is the most
+   * recent remaining year — 2025/2026, not 2024/2025. Picking the oldest put the school two years
+   * back and made the next New year clone from the wrong source, which is how this was noticed.
+   */
   const [survivors] = await connection.query(
-    "SELECT id, title FROM sm_academic_years WHERE id <> ? ORDER BY id ASC LIMIT 1",
+    "SELECT id, title FROM sm_academic_years WHERE id <> ? ORDER BY id DESC LIMIT 1",
     [yearId]
   );
   const fallback = survivors[0];
