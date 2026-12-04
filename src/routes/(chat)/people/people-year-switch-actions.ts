@@ -7,6 +7,16 @@ import type { AuthUser } from "$lib/types/auth-types";
 export type SetActiveYearResult = { ok: true; yearId: number } | { ok: false; status: number; error: string };
 
 /**
+ * Caller contract: after a success, the *request-scoped* provider's configuration cache must be
+ * refreshed. It caches settings, years and the resolved active year for five minutes
+ * (`base.repo.ts:29`), and it lives on `locals.peopleProvider`, so busting it requires that same
+ * instance — a freshly built provider would prime a cache nobody reads.
+ *
+ * This is why the action returns the year id rather than refreshing itself: the caller in
+ * `+page.server.ts` holds `locals`.
+ */
+
+/**
  * Make one year the current one.
  *
  * The rule matches the New year bootstrap's, deliberately: clear the flag on every year for the

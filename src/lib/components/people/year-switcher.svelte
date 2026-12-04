@@ -4,7 +4,6 @@
   import * as Select from "$lib/components/ui/select";
   import { Badge } from "$lib/components/ui/badge";
   import CalendarRange from "@lucide/svelte/icons/calendar-range";
-  import Check from "@lucide/svelte/icons/check";
   import { submitPeopleAction } from "./people-action-response";
 
   /**
@@ -30,21 +29,38 @@
   let pending = $state(false);
   let open = $state(false);
 
-  const active = $derived(years.find((year) => year.id === activeId) ?? null);
+  /**
+   * The selected year is held locally, not read back from `activeId`.
+   *
+   * The server value comes through the provider's five-minute configuration cache, so immediately
+   * after a change it still names the *old* year — the trigger would repaint the previous choice and
+   * the click would look ignored. The write already succeeded at that point, so the UI follows the
+   * optimistic value and `activeId` only re-seeds it when the props genuinely change.
+   */
+  let selectedId = $state<number | null>(activeId);
+
+  $effect(() => {
+    selectedId = activeId;
+  });
+
+  const active = $derived(years.find((year) => year.id === selectedId) ?? null);
 
   async function choose(value: string): Promise<void> {
     const yearId = Number(value);
-    if (!Number.isInteger(yearId) || yearId === activeId) {
+    if (!Number.isInteger(yearId) || yearId === selectedId) {
       open = false;
       return;
     }
 
+    const previous = selectedId;
+    selectedId = yearId;
     pending = true;
     try {
       const payload = new FormData();
       payload.set("yearId", String(yearId));
       const reply = await submitPeopleAction("?/setActiveYear", payload);
       if (reply.kind !== "success") {
+        selectedId = previous;
         toast.error(reply.error);
         return;
       }
@@ -52,6 +68,7 @@
       toast.success(`${picked?.title ?? "Year"} is now the active year`);
       await invalidateAll();
     } catch {
+      selectedId = previous;
       toast.error("Could not change the academic year");
     } finally {
       pending = false;
@@ -62,7 +79,7 @@
 
 <Select.Root
   type="single"
-  value={activeId === null ? "" : String(activeId)}
+  value={selectedId === null ? "" : String(selectedId)}
   bind:open
   disabled={pending}
   onValueChange={(next) => void choose(next)}
@@ -86,15 +103,12 @@
 
   <Select.Content class="max-h-80 min-w-[16rem]">
     {#each years as year (year.id)}
-      <Select.Item value={String(year.id)} label={year.title} class="min-h-11 py-2">
+      <Select.Item value={String(year.id)} label={year.title} class="min-h-11 py-2 pe-9">
         <div class="flex w-full items-center gap-2">
           <span class="flex-1 truncate text-sm">{year.title}</span>
           <span class="shrink-0 text-xs tabular-nums text-muted-foreground">
             {year.records} enrolled
           </span>
-          {#if year.id === activeId}
-            <Check class="size-4 shrink-0 text-primary" />
-          {/if}
         </div>
       </Select.Item>
     {/each}

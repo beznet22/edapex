@@ -26,6 +26,7 @@ import {
 import { preflightNewYearAction, runNewYearAction } from "./people-year-actions";
 import { resolveActiveAcademicIdForRedirect } from "../people-bootstrap";
 import { setActiveYearAction } from "./people-year-switch-actions";
+import { ResultsRepository } from "$lib/server/repository/result.repo";
 
 export const load: PageServerLoad = async ({ locals, url, parent }) => {
   if (!locals.user) {
@@ -140,6 +141,18 @@ export const actions: Actions = {
   setActiveYear: async ({ request, locals }) => {
     const result = await setActiveYearAction(locals.user, await request.formData());
     if (!result.ok) return actionFailure(result);
+
+    /**
+     * The provider caches the resolved active year for five minutes, and it is the same instance the
+     * page load will use after `invalidateAll()`. Without forcing a refresh here the re-render still
+     * resolves the *previous* year: the switcher's label snaps back and the header disagrees with the
+     * Students pool, which reads years uncached. Refresh the instance the next load will read.
+     */
+    const provider = locals.peopleProvider;
+    if (provider) {
+      await provider.getRepo(ResultsRepository).loadConfigurations(true);
+    }
+
     return { success: true, yearId: result.yearId };
   },
   selfAssign: async ({ request, locals, cookies }) => {
