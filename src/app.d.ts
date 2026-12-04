@@ -9,6 +9,16 @@ declare global {
     interface Locals {
       user: AuthUser | null;
       session: Session | null;
+      /**
+       * Per-request repository provider.
+       *
+       * `ScopedRepositoryProvider` owns a configuration cache (general settings, academic years,
+       * exam types) that is populated on first use. Building a second provider in the page load
+       * after the layout had already populated its own meant that cache was thrown away and all
+       * five configuration queries ran again — per tab click. Sharing one provider per request
+       * keeps the cache warm across the layout/page boundary.
+       */
+      peopleProvider?: import("$lib/server/mastra/scoped-repository").ScopedRepositoryProvider;
     }
     // interface PageData {}
     interface PageState {

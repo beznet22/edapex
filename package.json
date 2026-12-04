@@ -122,6 +122,7 @@
 		"@tiptap/suggestion": "^3.23.6",
 		"ai": "^6.0.50",
 		"chat": "^4.31.0",
+		"csv-parse": "^7.0.3",
 		"dotenv": "^17.2.3",
 		"files-sdk": "^1.2.0",
 		"gray-matter": "^4.0.3",

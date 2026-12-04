@@ -1,6 +1,6 @@
 // /src/lib/server/repository/student.repo.ts
 
-import { and, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, like, ne, or, sql, type SQL } from "drizzle-orm";
 import {
   infixRoles,
   smAssignSubjects,
@@ -16,8 +16,16 @@ import {
   studentRecords,
   users,
 } from "$lib/server/db/sms-schema";
-import { BaseRepository } from "./base.repo";
+import { searchOrder } from "../people/search-rank";
+import { BaseRepository, type MySQLDrizzleClient } from "./base.repo";
 import { hashPwd } from "$lib/server/helpers/utils";
+import type {
+  SortDir,
+  StaffDirectoryRow,
+  StaffSort,
+  StaffStats,
+  StaffStatus,
+} from "$lib/server/people/people-types";
 
 export type StaffDetails = {
   studentId: number;
@@ -371,6 +379,137 @@ export class StaffRepository extends BaseRepository {
     }, "deleteStaff");
   }
 
+  async listDirectory(params: {
+    schoolId: number;
+    q: string;
+    status: StaffStatus;
+    includeInactive: boolean;
+    sort: StaffSort;
+    dir: SortDir;
+    page: number;
+    pageSize: number;
+  }): Promise<{ rows: StaffDirectoryRow[]; total: number; stats: StaffStats }> {
+    return this.withErrorHandling(async () => {
+      const { schoolId, q, status, includeInactive, sort, dir, page, pageSize } = params;
+      const linkedExpr = sql<number>`(${smStaffs.userId} > 1 AND ${users.id} IS NOT NULL)`;
+      const nameExpr = sql<string>`COALESCE(NULLIF(${smStaffs.fullName}, ''), CONCAT_WS(' ', ${smStaffs.firstName}, ${smStaffs.lastName}))`;
+      const roleExpr = sql<string>`COALESCE(${smDesignations.title}, ${smHumanDepartments.name})`;
+
+      const conditions: SQL<unknown>[] = [eq(smStaffs.schoolId, schoolId)];
+      if (status === "inactive") {
+        conditions.push(eq(smStaffs.activeStatus, 0));
+      } else if (status === "active") {
+        conditions.push(eq(smStaffs.activeStatus, 1));
+      } else if (!includeInactive) {
+        conditions.push(eq(smStaffs.activeStatus, 1));
+      }
+      if (status === "no_email") {
+        conditions.push(or(isNull(smStaffs.email), eq(smStaffs.email, "")) as SQL<unknown>);
+      }
+      if (status === "linked") {
+        conditions.push(sql`(${smStaffs.userId} > 1 AND ${users.id} IS NOT NULL)`);
+      }
+      if (status === "unlinked") {
+        conditions.push(sql`NOT (${smStaffs.userId} > 1 AND ${users.id} IS NOT NULL)`);
+      }
+      if (q) {
+        const pattern = `%${q}%`;
+        conditions.push(
+          or(
+            like(smStaffs.fullName, pattern),
+            like(smStaffs.firstName, pattern),
+            like(smStaffs.lastName, pattern),
+            like(smStaffs.email, pattern),
+            like(smStaffs.mobile, pattern)
+          ) as SQL<unknown>
+        );
+      }
+
+      const where = and(...conditions);
+      const sortExpr =
+        sort === "role"
+          ? roleExpr
+          : sort === "status"
+            ? sql<number>`${smStaffs.activeStatus}`
+            : nameExpr;
+      /**
+       * Ranked before sorted: a search for `chi` puts every name *starting* with it above the ones
+       * that merely contain it. Applying `dir` to the rank too would bury the prefix hits at the
+       * bottom of a descending list.
+       */
+      const order = q
+        ? searchOrder(
+            q,
+            { name: nameExpr, alsoMatch: [smStaffs.email, smStaffs.mobile] },
+            sortExpr,
+            dir
+          )
+        : [dir === "desc" ? desc(sortExpr) : asc(sortExpr)];
+
+      const rowsPromise = this.db
+        .select({
+          id: smStaffs.id,
+          fullName: smStaffs.fullName,
+          firstName: smStaffs.firstName,
+          lastName: smStaffs.lastName,
+          email: smStaffs.email,
+          mobile: smStaffs.mobile,
+          staffPhoto: smStaffs.staffPhoto,
+          userId: smStaffs.userId,
+          activeStatus: smStaffs.activeStatus,
+          designation: smDesignations.title,
+          department: smHumanDepartments.name,
+          linked: linkedExpr,
+          isAdministrator: sql<boolean>`COALESCE(${users.isAdministrator} = 'yes', 0)`,
+        })
+        .from(smStaffs)
+        .leftJoin(users, eq(users.id, smStaffs.userId))
+        .leftJoin(smDesignations, eq(smDesignations.id, smStaffs.designationId))
+        .leftJoin(smHumanDepartments, eq(smHumanDepartments.id, smStaffs.departmentId))
+        .where(where)
+        .orderBy(...order, asc(smStaffs.id))
+        .limit(pageSize)
+        .offset((page - 1) * pageSize);
+
+      const statsPromise = this.db
+        .select({
+          total: sql<number>`COUNT(*)`,
+          active: sql<number>`COALESCE(SUM(${smStaffs.activeStatus} = 1), 0)`,
+          noEmail: sql<number>`COALESCE(SUM(${smStaffs.email} IS NULL OR ${smStaffs.email} = ''), 0)`,
+          linked: sql<number>`COALESCE(SUM(${linkedExpr}), 0)`,
+        })
+        .from(smStaffs)
+        .leftJoin(users, eq(users.id, smStaffs.userId))
+        .where(where);
+
+      const [rowsRaw, statsRows] = await Promise.all([rowsPromise, statsPromise]);
+      const statsRow = statsRows[0];
+      const rows: StaffDirectoryRow[] = rowsRaw.map((row) => ({
+        id: row.id,
+        fullName: row.fullName,
+        firstName: row.firstName,
+        lastName: row.lastName,
+        email: row.email,
+        mobile: row.mobile,
+        staffPhoto: row.staffPhoto,
+        userId: row.userId,
+        active: row.activeStatus === 1,
+        linked: Number(row.linked) === 1,
+        designation: row.designation,
+        department: row.department,
+        // MySQL returns 1/0 for the comparison, so coerce rather than trusting the driver.
+        isAdministrator: Number(row.isAdministrator) === 1,
+      }));
+      const stats: StaffStats = {
+        total: Number(statsRow?.total ?? 0),
+        active: Number(statsRow?.active ?? 0),
+        noEmail: Number(statsRow?.noEmail ?? 0),
+        linked: Number(statsRow?.linked ?? 0),
+      };
+      return { rows, total: stats.total, stats };
+    }, "listDirectory");
+  }
+
   async getStaffByClassSection(params: { classId: number; sectionId: number }) {
     const { classId, sectionId } = params;
     return this.withErrorHandling(async () => {
@@ -395,7 +534,65 @@ export class StaffRepository extends BaseRepository {
       return classSection;
     }, "getStaffClassSection");
   }
-}
 
 // ✅ Singleton export — the only one you need
 // export const staffRepo = await StaffRepository.build();
+
+/**
+ * Grant or revoke the `users.is_administrator` flag.
+ *
+ * This is the **only** thing the "Make admin" button writes. Three signals grant admin — the flag, the
+ * `it`/`admin` designation, and the `Admin`/`Super admin` role — and the button deliberately touches
+ * only one of them, so it can add authority but never silently remove access someone holds by role or
+ * designation.
+ *
+ * Refuses to leave the school with no admin at all: if this flag is the last thing keeping anyone in,
+ * revoking it locks every administrator out of the UI with no way back in.
+ */
+async setAdministrator(params: {
+  staffId: number;
+  schoolId: number;
+  isAdmin: boolean;
+  /** Join the caller's transaction; without it this writes on its own connection. */
+  tx?: MySQLDrizzleClient;
+}): Promise<{ ok: true } | { ok: false; reason: "not-found" | "last-admin" }> {
+  return this.withErrorHandling(async () => {
+    const client = params.tx ?? this.db;
+    const [staff] = await client
+      .select({ userId: smStaffs.userId })
+      .from(smStaffs)
+      .where(and(eq(smStaffs.id, params.staffId), eq(smStaffs.schoolId, params.schoolId)))
+      .limit(1);
+
+    if (!staff) return { ok: false as const, reason: "not-found" as const };
+    // Only NULL means "no login". User id 1 is the school's Super admin — excluding it, as an earlier
+    // `userId > 1` did, would make the very first administrator unmanageable.
+    if (staff.userId === null) {
+      return { ok: false as const, reason: "not-found" as const };
+    }
+
+    if (!params.isAdmin) {
+      const [remaining] = await client
+        .select({ total: sql<number>`COUNT(*)` })
+        .from(users)
+        .where(
+          and(
+            eq(users.schoolId, params.schoolId),
+            eq(users.isAdministrator, "yes"),
+            ne(users.id, staff.userId)
+          )
+        );
+      if (Number(remaining?.total ?? 0) === 0) {
+        return { ok: false as const, reason: "last-admin" as const };
+      }
+    }
+
+    await client
+      .update(users)
+      .set({ isAdministrator: params.isAdmin ? "yes" : "no" })
+      .where(eq(users.id, staff.userId));
+
+    return { ok: true as const };
+  }, "setAdministrator");
+}
+}

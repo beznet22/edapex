@@ -12,6 +12,7 @@ node_modules
 /bin/lib
 /temp
 /cache
+docs/people-page/mock-data
 
 # Temp screenshots / drag-drop artefacts (not part of the codebase)
 /image.png
@@ -65,3 +66,8 @@ storage/edapex-mastra.db-wal
 storage/edapex-mastra.db-shm
 .cookie
 .opencode
+scripts/sql/edapexdb.sql.gz
+
+# Local agent tooling state (mirrors .kimchi/)
+.commandcode/
+docs/people-page/assets
