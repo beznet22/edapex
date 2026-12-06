@@ -18,6 +18,7 @@
     DocumentContent,
   } from "@embedpdf/plugin-document-manager/svelte";
   import { RenderLayer, RenderPluginPackage } from "@embedpdf/plugin-render/svelte";
+  import pdfiumWasm from "@embedpdf/pdfium/pdfium.wasm?url";
 
   /**
    * Result PDF preview (plan Gate 4).
@@ -26,6 +27,11 @@
    * scroller inside the sheet so vertical panning never dismisses it. Rendering uses the project's
    * existing `@embedpdf` setup, the same one `/files` uses — no new dependency and no `<iframe>`
    * (which cannot pinch-zoom and prints poorly on iOS).
+   *
+   * The engine is given an explicit **local** `wasmUrl`. `usePdfiumEngine()` otherwise defaults to
+   * `https://cdn.jsdelivr.net/...`, and on a school network that CDN is commonly blocked or slow —
+   * the engine then waits forever and the sheet shows a spinner with no way to tell why. The file is
+   * served from the app's own origin, so it works offline and behind a restrictive proxy.
    */
   let {
     open = $bindable(false),
@@ -50,7 +56,25 @@
   let containerWidth = $state(0);
   let containerRef = $state<HTMLDivElement | null>(null);
 
-  const pdfEngine = usePdfiumEngine();
+  /**
+   * Vite hashes the asset, so the path is not fixed; `?url` gives the emitted URL at build time.
+   * The same file is already in `build/client/_app/immutable/assets/pdfium.*.wasm`.
+   */
+  /**
+   * Imported as a URL so Vite fingerprints and copies it. A literal `/_app/immutable/assets/...`
+   * path would break the moment the hash changes on the next build.
+   */
+  const wasmUrl = pdfiumWasm;
+
+  const pdfEngine = usePdfiumEngine({
+    wasmUrl,
+    /**
+     * Main thread rather than the worker. The worker path needs a second module graph and a
+     * cross-origin-isolated context in some browsers; running direct removes one failure mode while
+     * this is being diagnosed. A single A4 page does not need a worker.
+     */
+    worker: false,
+  });
 
   const plugins = $derived(
     pdfUrl
@@ -113,19 +137,22 @@
         <Spinner class="size-4" />
         Preparing the result sheet…
       </div>
+    {:else if pdfEngine.error}
+      <!--
+        The engine reports its own failure. Without this the sheet spun forever: `isLoading` stayed
+        true while the WASM fetch silently failed, and nothing on screen said so.
+      -->
+      <Alert variant="destructive">
+        <AlertDescription>
+          The PDF engine could not start: {pdfEngine.error.message}
+        </AlertDescription>
+      </Alert>
     {:else if !pdfEngine.engine}
       <div class="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
         <Spinner class="size-4" />
         Loading the PDF engine…
       </div>
     {:else}
-      <!--
-        Explicit height on the wrapper, matching `editor-canvas.svelte` — the viewer that works.
-        `size-full` resolves to 100%/100% of a parent whose height depended on `flex-1` inside a
-        `dvh` box; when that chain failed to resolve the viewport collapsed to zero height and the
-        sheet rendered its chrome with an empty body. `w-full h-full` on both wrapper and viewport
-        gives the scroller a definite box to measure.
-      -->
       <div class="relative h-full w-full overflow-hidden">
         <EmbedPDF engine={pdfEngine.engine} {plugins}>
           {#snippet children({ activeDocumentId })}
@@ -148,10 +175,6 @@
                       <Scroller {documentId} {renderPage} />
                     </Viewport>
                   {:else}
-                    <!--
-                      `isLoaded` false but no spinner: previously this rendered nothing at all, so a
-                      failed document fetch looked identical to an empty page. Say so instead.
-                    -->
                     <div class="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
                       <Spinner class="size-4" />
                       Loading the result sheet…
