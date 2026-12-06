@@ -9,55 +9,104 @@ import { z } from "zod";
  *
  * `category` is omitted on purpose. The paper prints `Category: CRECHE`, but `CRECHE` is not in
  * `categoryEnum`, and the DB is the only correct source (see plan §5a).
+ *
+ * **These `.describe()` strings are not documentation — they are sent to the model.** Zod 4 emits
+ * them into the JSON Schema handed to DeepSeek (`text.format.schema`) and Gemini
+ * (`responseSchema`), so every word here is prompt surface. They are kept short and imperative:
+ * a structured-output model attends to the property description more reliably than to prose in the
+ * user turn, so the load-bearing constraint belongs in both, worded the same way.
  */
 
 const integer = z.number().int();
 
 export const scanStudentSchema = z.object({
   fullName: z.string().min(1).describe("Student name exactly as handwritten or printed on the page"),
-  admissionNo: integer.positive().describe("Admission number printed on the page"),
-  className: z.string().min(1).describe("Class name, e.g. 'LOWER BASIC 2B'"),
+  admissionNo: integer
+    .positive()
+    .describe("Admission number printed on the page, digits only. Best reading when unclear."),
+  className: z.string().min(1).describe("Class name as printed, e.g. 'NURSERY 1A', 'LOWER BASIC 2B'"),
 });
 
 export const scanColumnSchema = z.object({
-  title: z.string().min(1).describe("Printed mark column header, left to right, e.g. 'MTA', 'CA', 'EXAM'"),
-  maxMark: integer.positive().nullable().describe("Printed maximum for this column, null when not printed"),
+  title: z
+    .string()
+    .min(1)
+    .describe(
+      "Printed mark column header, left to right, e.g. 'MTA', 'H/W', 'CA', 'PSYCHO', 'ORAL', 'EXAM'. " +
+        "Exclude the subject-column header itself."
+    ),
+  maxMark: integer
+    .positive()
+    .nullable()
+    .describe("Printed maximum for this column, null when no maximum is printed"),
 });
 
 export const scanRecordSchema = z.object({
   subjectCode: z
     .string()
     .min(1)
-    .describe("Subject code or name as printed in the leftmost column, e.g. 'CLL/JP', 'BASIC SCIENCE'"),
+    .describe(
+      "Subject code exactly as printed in the leftmost column, preserving every slash: " +
+        "'KUW/EAD', 'CLL/JP', 'PSED/PD', 'PSRN/QR', 'BASIC SCIENCE'. The slash is part of the code — " +
+        "'KUW/EAD' must never be returned as 'KUWEAD'."
+    ),
   marks: z
     .array(integer.nonnegative().nullable())
-    .describe("One entry per column in columnTitles order; null when the cell is blank"),
+    .describe(
+      "Exactly one entry per columnTitles entry, in the same order — 5 columns means 5 marks. " +
+        "Null when the cell is blank, illegible or struck through; never 0 as a stand-in."
+    ),
   subjectRemark: z
     .string()
     .nullable()
     .describe(
-      "The free-text cell beside this subject, verbatim. For DAYCARE sheets this is the learning " +
-        "outcome narrative; for graded sheets it is a short remark. Null when the cell is blank."
+      "Free-text cell beside this subject, verbatim. On DAYCARE sheets this is the learning-outcome " +
+        "narrative; on graded sheets a short remark. Null when the cell is blank."
     ),
 });
 
 export const scanRatingSchema = z.object({
   attribute: z.string().min(1).describe("Trait name as printed, e.g. 'Punctuality'"),
-  rate: integer.nullable().describe("Printed rating 1-5, null when left blank"),
+  rate: integer
+    .nullable()
+    .describe("Printed rating 1-5, null when the trait is printed but unrated — do not guess"),
 });
 
 export const scanExtractionSchema = z.object({
   student: scanStudentSchema,
-  daysOpened: integer.nonnegative().nullable().describe("Days the term was open, when printed"),
-  daysPresent: integer.nonnegative().nullable().describe("Days the student attended, when printed"),
-  daysAbsent: integer.nonnegative().nullable().describe("Days the student was absent, when printed"),
-  columnTitles: z.array(scanColumnSchema).min(1).describe("Every mark column header, left to right"),
-  records: z.array(scanRecordSchema).min(1).describe("One entry per subject row on the page"),
-  ratings: z.array(scanRatingSchema).describe("Trait ratings when the page has a rating box, else []"),
-  teacherRemark: z.string().nullable().describe("The teacher's written remark, null when absent"),
+  daysOpened: integer
+    .nonnegative()
+    .nullable()
+    .describe("Days the term was open, from the attendance box; null when not printed"),
+  daysPresent: integer
+    .nonnegative()
+    .nullable()
+    .describe("Days the student attended, from the attendance box; null when not printed"),
+  daysAbsent: integer
+    .nonnegative()
+    .nullable()
+    .describe("Days the student was absent, from the attendance box; null when not printed"),
+  columnTitles: z
+    .array(scanColumnSchema)
+    .min(1)
+    .describe("Every mark column header, left to right, in page order"),
+  records: z
+    .array(scanRecordSchema)
+    .min(1)
+    .describe(
+      "One entry per subject row, top to bottom. Never merge two rows. Never include a printed total " +
+        "or average row."
+    ),
+  ratings: z
+    .array(scanRatingSchema)
+    .describe("Trait ratings when the page has a filled rating box; otherwise []"),
+  teacherRemark: z
+    .string()
+    .nullable()
+    .describe("The teacher's handwritten remark verbatim; null when the box is empty"),
   pageConfidence: z
     .enum(["high", "medium", "low"])
-    .describe("How legible the page was; 'low' when any cell was a guess"),
+    .describe("How legible the page was; 'low' when any cell, name or code required guessing"),
 });
 
 export type ScanExtraction = z.infer<typeof scanExtractionSchema>;

@@ -19,6 +19,20 @@ const candidates: ScannerSubject[] = [
   { subjectId: 15, subjectCode: "CIVIC", subjectName: "Civic Education" },
 ];
 
+/**
+ * The compound codes from a real NURSERY 1 sheet (`docs/people-page/mock-data/NURSERY1.jpeg`).
+ * The slash is load-bearing: `matchSubjectCode` normalises by splitting on `/` and sorting the
+ * segments, so a code that loses its slash normalises to something else entirely and the row is
+ * reported as "must be selected before saving".
+ */
+const nurseryCandidates: ScannerSubject[] = [
+  { subjectId: 54, subjectCode: "PSRN", subjectName: "Problem Solving Reasoning and Numeracy" },
+  { subjectId: 57, subjectCode: "CLL/JP", subjectName: "Communication Language and Literacy/JP" },
+  { subjectId: 55, subjectCode: "KUW/EAD", subjectName: "Knowledge and Understanding/EAD" },
+  { subjectId: 59, subjectCode: "PSED/PD", subjectName: "Personal Social/Physical Development" },
+  { subjectId: 48, subjectCode: "BIBLE", subjectName: "Bible" },
+];
+
 const extraction = (overrides: Partial<ScanExtraction> = {}): ScanExtraction => ({
   student: { fullName: "ADAKOLE", admissionNo: 921, className: "CRECHE A" },
   daysOpened: 102,
@@ -637,5 +651,31 @@ describe("DAYCARE — learning outcomes, not marks", () => {
   it("does not warn that the page lacks mark columns", async () => {
     const result = await composeMarksheet(daycarePage(), facts);
     expect(result.warnings.some((w) => w.includes("no columns"))).toBe(false);
+  });
+});
+
+describe("compound nursery subject codes", () => {
+  it("matches the printed codes from the mock NURSERY 1 sheet", () => {
+    for (const code of ["BIBLE", "CLL/JP", "KUW/EAD", "PSED/PD", "PSRN"]) {
+      const match = matchSubjectCode(code, nurseryCandidates);
+      expect(match.subjectId, code).not.toBeNull();
+    }
+  });
+
+  /**
+   * The staging failure this pins: the page prints `KUW/EAD`, the model returned `KUWEAD`, and the
+   * two normalise differently because the matcher splits on `/`. Exact matching is still right —
+   * a substring fallback would make `PSRN` and `PSRN/QR` ambiguous — so the prompt and schema now
+   * demand the slash be preserved rather than the matcher being loosened.
+   */
+  it("shows why a dropped slash fails to match", () => {
+    expect(normaliseSubjectCode("KUW/EAD")).toBe("EAD/KUW");
+    expect(normaliseSubjectCode("KUWEAD")).toBe("KUWEAD");
+    expect(matchSubjectCode("KUWEAD", nurseryCandidates).subjectId).toBeNull();
+  });
+
+  it("treats reordered segments as the same code", () => {
+    expect(matchSubjectCode("EAD/KUW", nurseryCandidates).subjectId).toBe(55);
+    expect(matchSubjectCode("JP/CLL", nurseryCandidates).subjectId).toBe(57);
   });
 });
