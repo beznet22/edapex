@@ -119,7 +119,14 @@
         Loading the PDF engine…
       </div>
     {:else}
-      <div class="min-h-0 flex-1 overflow-hidden">
+      <!--
+        Explicit height on the wrapper, matching `editor-canvas.svelte` — the viewer that works.
+        `size-full` resolves to 100%/100% of a parent whose height depended on `flex-1` inside a
+        `dvh` box; when that chain failed to resolve the viewport collapsed to zero height and the
+        sheet rendered its chrome with an empty body. `w-full h-full` on both wrapper and viewport
+        gives the scroller a definite box to measure.
+      -->
+      <div class="relative h-full w-full overflow-hidden">
         <EmbedPDF engine={pdfEngine.engine} {plugins}>
           {#snippet children({ activeDocumentId })}
             {#if activeDocumentId}
@@ -137,12 +144,25 @@
                         <RenderLayer {documentId} pageIndex={page.pageIndex} scale={pageScale} />
                       </div>
                     {/snippet}
-                    <Viewport {documentId} class="relative size-full overflow-x-hidden">
+                    <Viewport {documentId} class="relative h-full w-full overflow-x-hidden">
                       <Scroller {documentId} {renderPage} />
                     </Viewport>
+                  {:else}
+                    <!--
+                      `isLoaded` false but no spinner: previously this rendered nothing at all, so a
+                      failed document fetch looked identical to an empty page. Say so instead.
+                    -->
+                    <div class="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+                      <Spinner class="size-4" />
+                      Loading the result sheet…
+                    </div>
                   {/if}
                 {/snippet}
               </DocumentContent>
+            {:else}
+              <div class="flex h-full items-center justify-center text-sm text-muted-foreground">
+                The result sheet could not be opened.
+              </div>
             {/if}
           {/snippet}
         </EmbedPDF>
