@@ -1,9 +1,12 @@
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "@sveltejs/kit";
+import { render } from "svelte/server";
 import { assertScanScope } from "$lib/server/people/scan/scan-access";
 import { guard, requireNumber, resolveScanRequest } from "$lib/server/people/scan/scan-request";
 import { createAssessmentServiceForRequest } from "$lib/server/service/assessment.service";
 import { createTenantContext } from "$lib/server/mastra/tenant-context";
+import { pageToHtml } from "$lib/server/helpers/utils";
+import ResultTemplate from "$lib/components/template/ResultTemplate.svelte";
 
 /**
  * TEMPORARY — diagnostics for "View Result renders an empty sheet".
@@ -12,6 +15,11 @@ import { createTenantContext } from "$lib/server/mastra/tenant-context";
  * "the template renders nothing" can be observed directly instead of inferred. The PDF route
  * renders the same object through `ResultTemplate`, so whatever this reports is what the sheet
  * received.
+ *
+ * `?format=html` additionally returns the exact string handed to `html2pdf` — the same
+ * `pageToHtml(render(ResultTemplate))` the PDF route builds. That separates the two remaining
+ * possibilities: a `<tr>` per record in the HTML means the stylesheet is hiding them, while no
+ * `<tr>` means the template never saw the records.
  *
  * Scoped exactly like the PDF route: same auth, same `assertScanScope`, same tenant context, so it
  * cannot read a pupil the caller could not already open a report for.
@@ -24,6 +32,7 @@ export const GET: RequestHandler = async ({ url, locals }) =>
     const context = await resolveScanRequest({ user: locals.user, url });
     const studentId = requireNumber(url.searchParams.get("student"), "student");
     const examTypeId = requireNumber(url.searchParams.get("exam"), "exam");
+    const wantsHtml = url.searchParams.get("format") === "html";
 
     await assertScanScope({
       user: locals.user,
@@ -62,6 +71,29 @@ export const GET: RequestHandler = async ({ url, locals }) =>
         },
         { status: 404, headers: { "cache-control": "no-store" } }
       );
+    }
+
+    if (wantsHtml) {
+      const { body, head } = render(ResultTemplate, { props: { data: marksheet } });
+      const html = pageToHtml(body, head);
+
+      /**
+       * Counting markers rather than eyeballing the markup: `tr` says the rows reached the DOM,
+       * `stylesheetBytes` says the inline Tailwind compiled into the page. A page with records but
+       * a tiny stylesheet renders as an unstyleable table that the binary can drop off-page.
+       */
+      const count = (needle: string) => html.split(needle).length - 1;
+      return new Response(html, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "x-debug-rows": String(marksheet.records.length),
+          "x-debug-tr-tags": String(count("<tr")),
+          "x-debug-td-tags": String(count("<td")),
+          "x-debug-html-bytes": String(html.length),
+          "x-debug-category": marksheet.student.category ?? "unknown",
+        },
+      });
     }
 
     return json(
