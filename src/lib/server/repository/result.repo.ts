@@ -1,6 +1,6 @@
 /** biome-ignore-all lint/style/noNonNullAssertion: <explanation> */
 import * as schema from "$lib/server/db/schema";
-import { and, avg, eq, asc, isNotNull, sql, inArray } from "drizzle-orm";
+import { and, avg, eq, asc, isNotNull, isNull, sql, inArray } from "drizzle-orm";
 import { BaseRepository, type MySQLDrizzleClient } from "./base.repo";
 import type { StudentDetails } from "./student.repo";
 import type {
@@ -418,8 +418,23 @@ export class ResultsRepository extends BaseRepository {
     return this.withErrorHandling(async () => {
       const id = student.studentId;
 
+      /**
+       * Scoped to the pupil's own academic year.
+       *
+       * `examTypeId` alone is not unique across years — a school that rolls over clones its exam
+       * types, so `FIRST TERM ... DEC/2026` and `DEC/2025` are different ids but the same *term*.
+       * Filtering on the term alone let a report read rows from a different session: one pupil here
+       * held results in 2023/24, 2025/26 and 2026/27, so the assembled sheet could mix cohorts or
+       * silently pick the wrong year's rows.
+       *
+       * `student.academicId` is the resolved placement year from `getStudentById`, which joins on
+       * `is_default = 1`. Falling back to null would reintroduce the ambiguity, so an unresolved
+       * year is treated as "no rows" rather than "every row".
+       */
+      const academicId = student.academicId ?? null;
+
       const [ratings, [remark], examType, academic, resultRecords, marks, [attendance]] = await Promise.all([
-        this.getStudentRatings({ studentId: id, examTypeId: examId }),
+        this.getStudentRatings({ studentId: id, examTypeId: examId, academicId: academicId ?? undefined }),
         this.getTeacherRemarks({ studentId: id, examTypeId: examId }),
         this.getCurrentTerm(examId),
         this.getActiveAcademicYear(),
@@ -439,7 +454,10 @@ export class ResultsRepository extends BaseRepository {
             and(
               eq(schema.smResultStores.studentId, id),
               eq(schema.smResultStores.examTypeId, examId),
-              eq(schema.smResultStores.activeStatus, 1)
+              eq(schema.smResultStores.activeStatus, 1),
+              academicId === null
+                ? isNull(schema.smResultStores.academicId)
+                : eq(schema.smResultStores.academicId, academicId)
             )
           ),
         // Query 2: Fetch marks from smMarkStores
@@ -462,7 +480,10 @@ export class ResultsRepository extends BaseRepository {
             and(
               eq(schema.smMarkStores.studentId, id),
               eq(schema.smMarkStores.examTermId, examId),
-              eq(schema.smMarkStores.activeStatus, 1)
+              eq(schema.smMarkStores.activeStatus, 1),
+              academicId === null
+                ? isNull(schema.smMarkStores.academicId)
+                : eq(schema.smMarkStores.academicId, academicId)
             )
           ),
         // Query 3: Fetch attendance from classAttendances
@@ -470,7 +491,13 @@ export class ResultsRepository extends BaseRepository {
           .select()
           .from(schema.classAttendances)
           .where(
-            and(eq(schema.classAttendances.studentId, id), eq(schema.classAttendances.examTypeId, examId))
+            and(
+              eq(schema.classAttendances.studentId, id),
+              eq(schema.classAttendances.examTypeId, examId),
+              academicId === null
+                ? isNull(schema.classAttendances.academicId)
+                : eq(schema.classAttendances.academicId, academicId)
+            )
           ),
       ]);
 

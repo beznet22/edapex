@@ -187,6 +187,31 @@ FROM (
     ) d2
 
   UNION ALL
+  -- `sm_general_settings.academic_id` and `sm_academic_years.active_status` record the same fact and
+  -- nothing keeps them in step. The year-switch action writes both in one transaction, but a manual
+  -- `UPDATE sm_academic_years SET active_status = 1` leaves settings on the previous year. Staging
+  -- hit exactly this, and it presented as "marks committed but View Result is blank": result reads
+  -- resolve the year through this row, so the new term was looked up under the old year.
+  --
+  -- Reported as n/a when no year is flagged active, because that state is legitimate mid-rollover.
+  SELECT 3, 'precondition', 'settings year matches the active year  [want OK]',
+         CASE
+           WHEN (SELECT COUNT(*) FROM sm_academic_years WHERE active_status = 1) = 0
+             THEN 'n/a - no active year'
+           WHEN (SELECT academic_id FROM sm_general_settings LIMIT 1) =
+                (SELECT id FROM sm_academic_years WHERE active_status = 1 LIMIT 1)
+             THEN 'OK'
+           ELSE CONCAT(
+             'DRIFT settings=',
+             COALESCE((SELECT CAST(academic_id AS CHAR) FROM sm_general_settings LIMIT 1), 'NULL'),
+             ' active=',
+             COALESCE((SELECT CAST(id AS CHAR) FROM sm_academic_years WHERE active_status = 1 LIMIT 1), 'NULL')
+           )
+         END,
+         1,
+         'e-settings year drift'
+
+  UNION ALL
   -- 0 is normal: the counter seeds itself from MAX(admission_no) on the next admission.
   --
   -- Read through information_schema, NOT `FROM sm_admission_counters`. This script must run on a
