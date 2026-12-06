@@ -18,7 +18,6 @@
     DocumentContent,
   } from "@embedpdf/plugin-document-manager/svelte";
   import { RenderLayer, RenderPluginPackage } from "@embedpdf/plugin-render/svelte";
-  import pdfiumWasm from "@embedpdf/pdfium/pdfium.wasm?url";
 
   /**
    * Result PDF preview (plan Gate 4).
@@ -61,10 +60,13 @@
    * The same file is already in `build/client/_app/immutable/assets/pdfium.*.wasm`.
    */
   /**
-   * Imported as a URL so Vite fingerprints and copies it. A literal `/_app/immutable/assets/...`
-   * path would break the moment the hash changes on the next build.
+   * Served from `static/pdfjs/pdfium.wasm` — copied into the image at `/app/static`.
+   *
+   * A package import (`@embedpdf/pdfium/pdfium.wasm?url`) resolved locally but failed inside the
+   * Docker build, and a literal `/_app/immutable/assets/pdfium.<hash>.wasm` breaks whenever the hash
+   * changes. A vendored copy under `static/` has one stable URL and no build-time resolution.
    */
-  const wasmUrl = pdfiumWasm;
+  const wasmUrl = "/pdfjs/pdfium.wasm";
 
   const pdfEngine = usePdfiumEngine({
     wasmUrl,
