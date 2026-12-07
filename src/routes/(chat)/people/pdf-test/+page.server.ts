@@ -1,28 +1,39 @@
 import type { PageServerLoad } from "./$types";
-import { error } from "@sveltejs/kit";
-import { isAdminOrIt } from "$lib/server/people/people-access";
 
 /**
  * TEMPORARY — a bare page that renders one result PDF and nothing else.
  *
- * The sheet inside `/people` failed with a spinner and gave no way to tell whether the problem was
- * the PDF endpoint, the WASM engine, the layout, or the sheet chrome. This page removes every one of
- * those except the engine and the endpoint, so a failure here is one of exactly two things.
+ * **Public on purpose.** It grants no access to anything: the only document it will render from the
+ * school's data is one the caller must already be allowed to open, and for everyone else it falls
+ * back to a static sample that is already on disk. A diagnostic page that is itself gated by the
+ * thing it is diagnosing cannot diagnose it — the whole point is to reach it from a phone that is
+ * not signed in.
  *
- * Admin-only, and it re-uses the same scoped endpoint the roster does — it grants no new reach.
+ * `?student=&exam=` switches to a real report; without them it renders
+ * `static/pdfjs/sample-result.pdf`, which is the output of `bin/html2pdf` for a known-good
+ * marksheet. If the sample renders, the engine and viewer work and the problem is the endpoint. If
+ * the sample does not render, it is the engine or the viewer.
  *
  * **Delete with `/api/people/marks/debug` once View Result is confirmed working.**
  */
-export const load: PageServerLoad = async ({ locals, url }) => {
-  if (!isAdminOrIt(locals.user)) {
-    throw error(403, "Not permitted");
-  }
-
+export const load: PageServerLoad = async ({ url, locals }) => {
   const studentId = Number(url.searchParams.get("student") ?? "0");
   const examTypeId = Number(url.searchParams.get("exam") ?? "0");
 
+  const hasTarget =
+    Number.isInteger(studentId) && studentId > 0 && Number.isInteger(examTypeId) && examTypeId > 0;
+
+  /**
+   * A real report is only offered to a signed-in caller; the endpoint re-checks scope anyway, so a
+   * wrong pupil still returns 403 rather than someone else's marks. Anonymous visitors get the
+   * sample, which is what makes this page usable as a diagnostic at all.
+   */
+  const useReal = hasTarget && locals.user !== null && locals.user !== undefined;
+
   return {
-    studentId: Number.isInteger(studentId) && studentId > 0 ? studentId : null,
-    examTypeId: Number.isInteger(examTypeId) && examTypeId > 0 ? examTypeId : null,
+    mode: useReal ? "real" : hasTarget ? "sample (signed out)" : "sample",
+    studentId: useReal ? studentId : null,
+    examTypeId: useReal ? examTypeId : null,
+    sampleUrl: "/pdfjs/sample-result.pdf",
   };
 };
