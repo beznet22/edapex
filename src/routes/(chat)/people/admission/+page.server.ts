@@ -2,6 +2,7 @@ import { fail } from "@sveltejs/kit";
 import type { Actions, PageServerLoad } from "./$types";
 import { requireManager, type ActionContext } from "../people-action-context";
 import { AdmissionService } from "$lib/server/promotions/admission.service";
+import { buildStudentPrefill } from "$lib/server/promotions/admission-prefill";
 import { ClaimService } from "$lib/server/promotions/claim.service";
 import { parseRegister, type RegisterRow } from "$lib/server/promotions/register-parse";
 import { pickSourceYear, resolveTargetYear } from "$lib/promotions/year-target";
@@ -207,46 +208,51 @@ export const actions: Actions = {
     return { success: true, imported: parsed.rows.length, warnings: parsed.warnings.length };
   },
 
-  /** Admit one pupil. One request per child, so a failure names one learner. */
-  admit: async ({ request, locals }) => {
+  /**
+   * The full register row, resolved for the Add student modal.
+   *
+   * The modal is the one place a pupil is written, so the admission page no longer admits anything
+   * itself — it hands over the row and the clerk confirms in the same dialog they would use to add
+   * a pupil by hand. That removes the second write path and means a clash, a sibling link and the
+   * passwords-once panel behave identically however the pupil arrived.
+   */
+  prefill: async ({ request, locals }) => {
     const context = await requireManager(locals.user);
     if (!context) return fail(403, { error: "Not permitted" });
 
     const form = await request.formData();
     const line = Number(form.get("line"));
-    const classId = Number(form.get("classId"));
-    const sectionId = Number(form.get("sectionId"));
-    const confirmedDistinct = form.get("confirmedDistinct") === "on";
-    if (!Number.isInteger(line) || !Number.isInteger(classId) || !Number.isInteger(sectionId)) {
-      return fail(400, { error: "Pick a pupil and a class" });
-    }
+    if (!Number.isInteger(line) || line <= 0) return fail(400, { error: "Pick a pupil" });
 
+    /*
+     * The register lives in memory for the session. If the server restarted or the clerk's session
+     * was replaced, the row is gone — saying so is better than opening a modal with blanks that
+     * look like a parse failure.
+     */
     const upload = uploaded.get(context.schoolId);
     const row = upload?.rows.find((candidate) => candidate.line === line);
-    if (!row) return fail(404, { error: "That row is no longer loaded — upload the file again" });
+    if (!row) {
+      return fail(404, { error: "That row is no longer loaded — upload the file again" });
+    }
 
     const claim = new ClaimService(context.provider);
     const years = await claim.listAcademicYears(context.schoolId);
     const resolved = resolveTargetYear(years);
     if (!resolved.ok) return fail(400, { error: "The active year is not ready" });
 
-    const service = new AdmissionService(context.provider);
-    try {
-      const result = await service.admit({
-        schoolId: context.schoolId,
-        row,
-        classId,
-        sectionId,
-        academicId: resolved.year.id,
-        confirmedDistinct,
-      });
-      return { success: true, studentId: result.studentId, admissionNo: result.admissionNo };
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "";
-      if (message === "USER_EXISTS") {
-        return fail(409, { error: "A login already uses this guardian's email" });
-      }
-      return fail(400, { error: message || "Could not admit that pupil" });
-    }
+    const classes = await claim.listClassSections({
+      schoolId: context.schoolId,
+      academicId: resolved.year.id,
+    });
+
+    const prefill = await buildStudentPrefill({
+      provider: context.provider,
+      row,
+      schoolId: context.schoolId,
+      academicId: resolved.year.id,
+      classes,
+    });
+
+    return { success: true, prefill };
   },
 };

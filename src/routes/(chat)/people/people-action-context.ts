@@ -42,6 +42,13 @@ export type ActionFailure = {
     teacherId: number | null;
     teacherName: string | null;
   }[];
+  /**
+   * A pupil already on file with this name.
+   *
+   * Returned rather than folded into `error` so the dialog can name who it found and offer the
+   * "different child" confirmation. Without it the clerk sees a refusal and no way forward.
+   */
+  clash?: { fullName: string; admissionNo: number | null };
 };
 export type ActionResult = ActionSuccess | ActionFailure;
 

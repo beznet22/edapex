@@ -4,7 +4,7 @@
   import { Input } from "$lib/components/ui/input";
   import { Label } from "$lib/components/ui/label";
   import PeopleSelect from "./people-select.svelte";
-  import SiblingPicker, { type SiblingSearchRow } from "./sibling-picker.svelte";
+  import ParentPicker from "./parent-picker.svelte";
   import DialogShell from "./dialog-shell.svelte";
   import FormField from "./form-field.svelte";
   import IntakePaste from "./intake-paste.svelte";
@@ -16,6 +16,7 @@
   } from "$lib/people/intake/intake-templates";
   import { submitPeopleAction } from "./people-action-response";
   import type { ClassOption } from "$lib/server/people/people-types";
+  import type { ParentCandidate } from "$lib/server/repository/student.repo";
   import type {
     IntakeResolution,
     StudentIntake,
@@ -42,12 +43,44 @@
     parentPassword: string | null;
   };
 
+  /**
+   * What the admission page hands over when a clerk clicks Admit.
+   *
+   * `line` identifies the register row so the modal can say where the data came from. The rest is
+   * the resolved register row: names, DOB, guardian details, and the sibling the export already
+   * matched on guardian email. `siblingAdmissionNo` matters most — dropping it would let
+   * `createStudentIfNotExists` re-resolve the parent by email alone, and 58 guardian emails in this
+   * school cover more than one parent record.
+   */
+  export type StudentPrefill = {
+    line: number;
+    firstName: string;
+    lastName: string;
+    dateOfBirth: string | null;
+    genderId: number | null;
+    categoryId: number | null;
+    classValue: string | null;
+    guardianRelation: "father" | "mother" | "other";
+    guardianName: string;
+    guardianEmail: string;
+    guardianPhone: string;
+    siblingAdmissionNo: number | null;
+    siblingNames: string;
+    registerClass: string;
+    /** Set when the export flagged this row as naming someone already enrolled. */
+    existingPupil: boolean;
+    /** Parent records already on the guardian email, so the picker opens populated. */
+    parentCandidates: ParentCandidate[];
+  };
+
   let {
     open = $bindable(false),
     oncreated,
+    prefill = null,
   }: {
     open?: boolean;
     oncreated?: () => void;
+    prefill?: StudentPrefill | null;
   } = $props();
 
   const EMPTY = {
@@ -72,7 +105,27 @@
   let pending = $state(false);
   let error = $state<string | null>(null);
   let created = $state<CreatedStudent | null>(null);
-  let sibling = $state<SiblingSearchRow | null>(null);
+  /**
+   * Parent resolution.
+   *
+   * `parentChoice` is the admin's decision, not a guess: a `sm_parents` id, or `"new"`. When the
+   * guardian email matches several records nothing is preselected, because picking one for them is
+   * exactly the silent guess this replaced.
+   */
+  let parentCandidates = $state<ParentCandidate[]>([]);
+  let parentChoice = $state("");
+  let parentLoading = $state(false);
+  /** The email the candidate list was fetched for, so a keystroke does not refetch per character. */
+  let lookedUpEmail = $state("");
+  let lookupTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Monotonic request id.
+   *
+   * Responses can land out of order when the email is edited mid-flight; without this an older
+   * lookup for a different address could overwrite a newer one and the picker would list the wrong
+   * family's parents — the failure this whole surface exists to prevent.
+   */
+  let lookupSeq = 0;
 
   /**
    * Paste → confirm, the same two steps as Add staff.
@@ -85,6 +138,17 @@
   let reading = $state(false);
   let readError = $state<string | null>(null);
   let preview = $state<StudentPreview | null>(null);
+
+  /**
+   * A pupil already on file with this name.
+   *
+   * Refused by the action until confirmed. Shown here with the found pupil named, so the clerk is
+   * deciding about a specific child rather than acknowledging a generic error.
+   */
+  let clash = $state<{ fullName: string; admissionNo: number | null } | null>(null);
+  let confirmedDistinct = $state(false);
+  /** The register row's sibling link, kept separately because it is not a form field. */
+  let siblingAdmissionNo = $state<string>("");
 
   const classOptions = $derived(
     options.classes.map((option) => ({
@@ -124,26 +188,119 @@
   }
 
   $effect(() => {
-    if (open) {
-      form = { ...EMPTY };
-      sibling = null;
-      created = null;
-      error = null;
-      step = "paste";
-      readError = null;
-      preview = null;
-      void loadOptions();
+    if (!open) return;
+
+    form = { ...EMPTY };
+    created = null;
+    error = null;
+    step = "paste";
+    readError = null;
+    preview = null;
+    clash = null;
+    confirmedDistinct = false;
+    siblingAdmissionNo = "";
+    parentCandidates = [];
+    parentChoice = "";
+    lookedUpEmail = "";
+    void loadOptions();
+
+    /**
+     * Coming from the admission page, the row already holds everything the paste step would
+     * extract — so it opens straight on the confirm step with the fields filled. The clerk still
+     * reviews and can edit every value; nothing is written until they press the button.
+     */
+    if (prefill) {
+      form = {
+        ...EMPTY,
+        firstName: prefill.firstName,
+        lastName: prefill.lastName,
+        dateOfBirth: prefill.dateOfBirth ?? "",
+        genderId: prefill.genderId === null ? "" : String(prefill.genderId),
+        categoryId: prefill.categoryId === null ? "" : String(prefill.categoryId),
+        classValue: prefill.classValue ?? "",
+        guardianRelation: prefill.guardianRelation,
+        guardiansName: prefill.guardianName,
+        guardiansEmail: prefill.guardianEmail,
+        guardiansMobile: prefill.guardianPhone,
+        admissionNo: "",
+      };
+      siblingAdmissionNo =
+        prefill.siblingAdmissionNo === null ? "" : String(prefill.siblingAdmissionNo);
+      clash = prefill.existingPupil
+        ? { fullName: `${prefill.lastName} ${prefill.firstName}`.toUpperCase(), admissionNo: null }
+        : null;
+      step = "confirm";
+
+      /**
+       * The register row already carries the candidates, so the picker is populated without a
+       * round trip. The clerk should not have to retype the email they just imported to discover
+       * that three families share it.
+       */
+      parentCandidates = prefill.parentCandidates;
+      lookedUpEmail = prefill.guardianEmail;
+      if (parentCandidates.length === 1) parentChoice = String(parentCandidates[0].parentId);
+      else if (parentCandidates.length === 0) parentChoice = "new";
+      else parentChoice = "";
     }
   });
 
-  function selectSibling(row: SiblingSearchRow | null): void {
-    sibling = row;
-    if (row) {
-      form.guardiansName = row.guardianName ?? form.guardiansName;
-      form.guardiansEmail = row.guardianEmail ?? form.guardiansEmail;
-      form.guardiansMobile = row.guardianMobile ?? form.guardiansMobile;
+  /**
+   * Look up every parent record on this guardian email.
+   *
+   * Debounced because the field is typed into directly in the manual flow. The list is what lets an
+   * admin see that an email belongs to two families before creating a third.
+   */
+  function scheduleParentLookup(email: string): void {
+    if (lookupTimer !== null) clearTimeout(lookupTimer);
+    if (email.trim() === "") {
+      parentCandidates = [];
+      parentChoice = "";
+      lookedUpEmail = "";
+      return;
+    }
+    lookupTimer = setTimeout(() => void loadParentCandidates(email), 350);
+  }
+
+  async function loadParentCandidates(email: string): Promise<void> {
+    const target = email.trim();
+    if (target === "" || target === lookedUpEmail) return;
+
+    const seq = ++lookupSeq;
+    parentLoading = true;
+    try {
+      const response = await fetch(
+        `/api/people/parents/by-email?email=${encodeURIComponent(target)}`
+      );
+      // A newer lookup has started; this answer describes an email no longer in the field.
+      if (seq !== lookupSeq) return;
+      if (!response.ok) return;
+
+      const body = (await response.json()) as { candidates?: ParentCandidate[] };
+      if (seq !== lookupSeq) return;
+
+      const found = body.candidates ?? [];
+      parentCandidates = found;
+      lookedUpEmail = target;
+
+      /**
+       * Preselect only when there is nothing to decide: one record, or none at all. Two or more
+       * stays blank on purpose — see the picker's note.
+       */
+      if (found.length === 1) parentChoice = String(found[0].parentId);
+      else if (found.length === 0) parentChoice = "new";
+      else parentChoice = "";
+    } catch {
+      if (seq !== lookupSeq) return;
+      parentCandidates = [];
+    } finally {
+      if (seq === lookupSeq) parentLoading = false;
     }
   }
+
+  /** A chosen existing record supplies the guardian details; they are read-only thereafter. */
+  const chosenParent = $derived(
+    parentCandidates.find((candidate) => String(candidate.parentId) === parentChoice) ?? null
+  );
 
   function field(key: keyof typeof EMPTY, value: string): void {
     form[key] = value;
@@ -170,6 +327,16 @@
     };
     preview = next;
     step = "confirm";
+
+    /**
+     * The paste path must resolve the parent too.
+     *
+     * This was missing, and it is the whole reason both entry points share one modal: a pasted form
+     * filled the guardian email but left the picker empty, so admitting it would have created a
+     * second parent record for a family already on file. Only the CSV path was populated because
+     * that prefill carries its candidates.
+     */
+    void loadParentCandidates(next.raw.guardianEmail);
   }
 
   async function read(text: string): Promise<void> {
@@ -198,9 +365,23 @@
     }
   }
 
+  /**
+   * An ambiguous email must be answered, not defaulted.
+   *
+   * Several parent records on one address is common in this school's data, and silently linking to
+   * whichever came back first is how a child ends up on the wrong family.
+   */
+  const parentBlocks = $derived(
+    parentLoading || (parentCandidates.length > 1 && parentChoice === "")
+  );
+
   async function submit(): Promise<void> {
     if (!form.classValue) {
       error = "Select a class and section";
+      return;
+    }
+    if (parentBlocks) {
+      error = "Choose which parent record this pupil belongs to";
       return;
     }
     const [classId, sectionId] = form.classValue.split(":");
@@ -212,15 +393,29 @@
       payload.set("sectionId", sectionId);
       for (const [key, value] of Object.entries(form)) {
         if (key === "classValue") continue;
-        payload.set(key, value);
+        // The action reads `studentCategoryId`; the form field is `categoryId` for historical
+        // reasons. Sending the bare field name made every submit fail with "Select a category".
+        payload.set(key === "categoryId" ? "studentCategoryId" : key, value);
       }
-      payload.set(
-        "siblingAdmissionNo",
-        sibling?.admissionNo ? String(sibling.admissionNo) : ""
-      );
+      /*
+       * The admin's choice, sent explicitly.
+       *
+       * `parentId` is the authority: the repository links exactly that record and skips its own
+       * sibling/email matching. The register's sibling admission number still travels as a hint for
+       * the paths without a human, but it never overrides a decision made here.
+       */
+      if (chosenParent) payload.set("parentId", String(chosenParent.parentId));
+      payload.set("siblingAdmissionNo", siblingAdmissionNo);
+      if (confirmedDistinct) payload.set("confirmedDistinct", "on");
+
       const reply = await submitPeopleAction("?/createStudent", payload);
       if (reply.kind !== "success") {
         error = reply.error;
+        // The action names the pupil it found; keep it so the clerk can confirm and retry.
+        if (reply.kind === "failure" && reply.clash) {
+          clash = reply.clash;
+          confirmedDistinct = false;
+        }
         return;
       }
       created = {
@@ -244,12 +439,14 @@
 
 <DialogShell
   bind:open
-  title="Add student"
+  title={prefill ? `Admit ${prefill.firstName} ${prefill.lastName}`.trim() : "Add student"}
   description={created
     ? "The pupil is admitted. Passwords are shown once."
-    : step === "paste"
-      ? "Paste the admission form. The details are read and shown for you to confirm."
-      : "Check the details, then create the student, their login and the parent record."}
+    : prefill
+      ? `From the register, line ${prefill.line}. Check the details, then admit. Nothing is written until you do.`
+      : step === "paste"
+        ? "Paste the admission form. The details are read and shown for you to confirm."
+        : "Check the details, then create the student, their login and the parent record."}
   width="2xl"
 >
 
@@ -309,12 +506,37 @@
           {error}
         </p>
       {/if}
+
+      {#if clash}
+        <!--
+          A block, not a warning. Admitting a duplicate writes a learner with a fresh admission
+          number, and unpicking that is far harder than answering this question.
+        -->
+        <div class="space-y-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3">
+          <p class="text-sm font-medium text-destructive">
+            Someone with this name is already enrolled
+          </p>
+          <p class="text-pretty text-sm text-destructive">
+            {clash.fullName}{#if clash.admissionNo} · admission no {clash.admissionNo}{/if}
+          </p>
+          <label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={confirmedDistinct}
+              onchange={(event) => (confirmedDistinct = event.currentTarget.checked)}
+            />
+            This is a different child
+          </label>
+        </div>
+      {/if}
+
       {#if optionsLoading}
         <p class="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
           Loading classes…
         </p>
       {:else}
         <form
+          id="student-create-form"
           class="grid gap-3 sm:grid-cols-2"
           onsubmit={(event) => {
             event.preventDefault();
@@ -402,33 +624,57 @@
             />
           </FormField>
 
+
+          <FormField
+            label="Guardian email"
+            for="new-student-guardian-email"
+            hint="Also used to find an existing parent — siblings share one record."
+            class="sm:col-span-2"
+          >
+            <Input
+              id="new-student-guardian-email"
+              type="email"
+              value={form.guardiansEmail}
+              oninput={(event) => {
+                field("guardiansEmail", event.currentTarget.value);
+                scheduleParentLookup(event.currentTarget.value);
+              }}
+              autocomplete="email"
+              required
+            />
+          </FormField>
+
           <div class="sm:col-span-2">
-            <SiblingPicker selected={sibling} onselect={selectSibling} />
+            <ParentPicker
+              candidates={parentCandidates}
+              loading={parentLoading}
+              email={lookedUpEmail}
+              bind:value={parentChoice}
+              disabled={pending}
+            />
           </div>
 
+          <!--
+            These fields describe the parent record. When an existing one is chosen they are shown
+            read-only, because editing them here would change the record for every sibling on it —
+            including children who are not on this screen.
+          -->
           <FormField label="Guardian relation" for="new-student-relation">
             <PeopleSelect
               id="new-student-relation"
               ariaLabel="Guardian relation"
               value={form.guardianRelation}
               options={relationOptions}
+              disabled={chosenParent !== null}
               onchange={(next) => field("guardianRelation", next)}
             />
           </FormField>
           <FormField label="Guardian name" for="new-student-guardian-name">
             <Input
               id="new-student-guardian-name"
-              value={form.guardiansName}
+              value={chosenParent ? (chosenParent.guardiansName ?? "") : form.guardiansName}
               oninput={(event) => field("guardiansName", event.currentTarget.value)}
-              required
-            />
-          </FormField>
-          <FormField label="Guardian email" for="new-student-guardian-email">
-            <Input
-              id="new-student-guardian-email"
-              type="email"
-              value={form.guardiansEmail}
-              oninput={(event) => field("guardiansEmail", event.currentTarget.value)}
+              disabled={chosenParent !== null}
               required
             />
           </FormField>
@@ -436,17 +682,11 @@
             <Input
               id="new-student-guardian-mobile"
               type="tel"
-              value={form.guardiansMobile}
+              value={chosenParent ? (chosenParent.guardiansMobile ?? "") : form.guardiansMobile}
               oninput={(event) => field("guardiansMobile", event.currentTarget.value)}
+              disabled={chosenParent !== null}
             />
           </FormField>
-
-          {#if sibling}
-            <p class="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground sm:col-span-2">
-              The sibling's existing parent is reused. Guardian edits above are not applied to that
-              parent record.
-            </p>
-          {/if}
         </form>
       {/if}
     {/if}
@@ -457,16 +697,22 @@
     {:else if step === "paste"}
       <Button type="button" variant="outline" onclick={() => (open = false)}>Cancel</Button>
     {:else}
+      {#if !prefill}
+        <Button
+          type="button"
+          variant="ghost"
+          onclick={() => (step = "paste")}
+          disabled={pending}
+        >
+          Back to paste
+        </Button>
+      {/if}
       <Button
-        type="button"
-        variant="ghost"
-        onclick={() => (step = "paste")}
-        disabled={pending}
+        type="submit"
+        form="student-create-form"
+        disabled={pending || (clash !== null && !confirmedDistinct) || parentBlocks}
       >
-        Back to paste
-      </Button>
-      <Button type="submit" form="student-create-form" disabled={pending}>
-        {pending ? "Creating…" : "Create student"}
+        {pending ? "Creating…" : prefill ? "Admit student" : "Create student"}
       </Button>
     {/if}
   {/snippet}

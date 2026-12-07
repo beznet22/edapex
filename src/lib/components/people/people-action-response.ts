@@ -29,6 +29,11 @@ export type PeopleActionReply =
         teacherId: number | null;
         teacherName: string | null;
       }[];
+      /**
+       * A pupil already on file with this name. Confirming "different child" resubmits with
+       * `confirmedDistinct`, so the dialog needs the details to show, not just the message.
+       */
+      clash?: { fullName: string; admissionNo: number | null };
     }
   | { kind: "error"; error: string };
 
@@ -82,6 +87,21 @@ function conflictsFrom(
   return out.length > 0 ? out : undefined;
 }
 
+function clashFrom(
+  value: unknown
+): Extract<PeopleActionReply, { kind: "failure" }>["clash"] {
+  if (!isRecord(value)) return undefined;
+  const fullName = typeof value.fullName === "string" ? value.fullName : "";
+  if (fullName === "") return undefined;
+  return {
+    fullName,
+    admissionNo:
+      typeof value.admissionNo === "number" && Number.isFinite(value.admissionNo)
+        ? value.admissionNo
+        : null,
+  };
+}
+
 export async function submitPeopleAction(
   url: string,
   payload: FormData
@@ -101,11 +121,13 @@ export async function submitPeopleAction(
         isRecord(result.data) && Array.isArray(result.data.conflicts)
           ? conflictsFrom(result.data.conflicts)
           : undefined;
+      const clash = isRecord(result.data) ? clashFrom(result.data.clash) : undefined;
       return {
         kind: "failure",
         error: messageFrom(result.data, "Could not save"),
         ...(work === undefined ? {} : { work }),
         ...(conflicts === undefined ? {} : { conflicts }),
+        ...(clash === undefined ? {} : { clash }),
       };
     }
     return { kind: "error", error: messageFrom(result.error, "Could not save") };

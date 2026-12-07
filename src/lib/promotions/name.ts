@@ -15,3 +15,17 @@ export function normaliseName(value: string | null | undefined): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+/**
+ * Identity key for a full name: normalised, with the words **sorted**.
+ *
+ * Order is not identity. The register holds `OKONKWO CHIAMAKA` where `sm_students` holds
+ * `CHIAMAKA OKONKWO`, and three pupils in the 2026 intake are the same child under a reordered
+ * name — admitting one would create a duplicate learner with a fresh admission number.
+ *
+ * Shared rather than re-implemented: the admission page, the export script and the live clash check
+ * must agree, or one would flag a pupil the others accept.
+ */
+export function nameKey(value: string | null | undefined): string {
+  return normaliseName(value).split(" ").filter(Boolean).sort().join(" ");
+}

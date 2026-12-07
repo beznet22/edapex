@@ -543,6 +543,7 @@
               onsort={handleSort}
               onpage={handlePage}
               onpagesize={handlePageSize}
+              canResolve={data.canManage}
             />
           {:else if data.tab === "roster" && students}
             <div class="mb-3">

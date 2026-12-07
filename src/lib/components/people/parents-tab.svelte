@@ -11,6 +11,7 @@
   import StatusPill from "./status-pill.svelte";
   import ParentBadges from "./parent-badges.svelte";
   import ParentEditDialog from "./parent-edit-dialog.svelte";
+  import ParentDuplicatesDialog from "./parent-duplicates-dialog.svelte";
   import { isNonGmail } from "$lib/people/people-display";
   import type { PageSize } from "$lib/people/people-url";
   import type { ParentDirectoryRow } from "$lib/server/people/people-types";
@@ -26,6 +27,8 @@
     onsort,
     onpage,
     onpagesize,
+    /** Merging is manager-only server-side; the badge stays a label when it is not offered. */
+    canResolve = false,
   }: {
     rows: ParentDirectoryRow[];
     total: number;
@@ -37,6 +40,7 @@
     onsort: (key: string) => void;
     onpage: (page: number) => void;
     onpagesize: (size: PageSize) => void;
+    canResolve?: boolean;
   } = $props();
 
   const columns = [
@@ -51,6 +55,44 @@
   let editOpen = $state(false);
   let pending = $state(false);
   let error = $state<string | null>(null);
+
+  /**
+   * The duplicate-resolution surface.
+   *
+   * Opened from the `Duplicate ×N` badge rather than a separate admin page: the badge already marks
+   * the exact rows that need attention, so acting from there means the admin never has to hunt for
+   * which email is the problem.
+   */
+  let duplicatesOpen = $state(false);
+  let duplicatesEmail = $state("");
+  let duplicateRecords = $state<
+    {
+      parentId: number;
+      guardiansName: string | null;
+      userId: number | null;
+      active: boolean;
+      pupils: { studentId: number; fullName: string | null; admissionNo: number | null }[];
+    }[]
+  >([]);
+  let loadingDuplicates = $state(false);
+
+  async function openDuplicates(email: string | null): Promise<void> {
+    if (!email) return;
+    duplicatesEmail = email;
+    duplicateRecords = [];
+    duplicatesOpen = true;
+    loadingDuplicates = true;
+    try {
+      const response = await fetch(
+        `/api/people/parents/duplicates?email=${encodeURIComponent(email)}`
+      );
+      if (!response.ok) return;
+      const body = (await response.json()) as { records?: typeof duplicateRecords };
+      duplicateRecords = body.records ?? [];
+    } finally {
+      loadingDuplicates = false;
+    }
+  }
 
   function openEdit(row: ParentDirectoryRow): void {
     editing = row;
@@ -105,6 +147,7 @@
       <ParentBadges
         nonGmail={isNonGmail(entry.email)}
         duplicateCount={entry.duplicateCount}
+        onresolve={canResolve ? () => void openDuplicates(entry.email) : undefined}
       />
     </td>
     <td class="px-3 py-3 text-right">
@@ -148,6 +191,7 @@
         <ParentBadges
           nonGmail={isNonGmail(entry.email)}
           duplicateCount={entry.duplicateCount}
+          onresolve={canResolve ? () => void openDuplicates(entry.email) : undefined}
         />
         <DropdownMenu.Root>
           <DropdownMenu.Trigger>
@@ -182,4 +226,13 @@
   pending={pending}
   error={editOpen ? error : null}
   onsave={handleSave}
+/>
+
+<ParentDuplicatesDialog
+  bind:open={duplicatesOpen}
+  email={duplicatesEmail}
+  records={duplicateRecords}
+  onchanged={() => {
+    if (loadingDuplicates) return;
+  }}
 />

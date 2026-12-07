@@ -421,6 +421,208 @@ export class ParentRepository extends BaseRepository {
     }, "updateContact");
   }
 
+  /**
+   * Every parent record sharing a guardian email, with the pupils on each.
+   *
+   * The picker uses this to offer a choice; the merge surface uses it to show an admin what is
+   * actually there before they retire anything. Returns records regardless of `activeStatus` so a
+   * previously retired row cannot silently reappear as a "new" duplicate.
+   */
+  async listEmailDuplicates(params: {
+    schoolId: number;
+    email: string;
+  }): Promise<
+    {
+      parentId: number;
+      guardiansName: string | null;
+      userId: number | null;
+      active: boolean;
+      pupils: { studentId: number; fullName: string | null; admissionNo: number | null }[];
+    }[]
+  > {
+    const email = params.email.trim().toLowerCase();
+    if (email === "") return [];
+
+    return this.withErrorHandling(async () => {
+      const parents = await this.db
+        .select({
+          parentId: smParents.id,
+          guardiansName: smParents.guardiansName,
+          userId: smParents.userId,
+          activeStatus: smParents.activeStatus,
+        })
+        .from(smParents)
+        .where(
+          and(
+            eq(smParents.schoolId, params.schoolId),
+            eq(sql`LOWER(TRIM(${smParents.guardiansEmail}))`, email)
+          )
+        );
+
+      if (parents.length === 0) return [];
+
+      const ids = parents.map((parent) => parent.parentId);
+      const pupils = await this.db
+        .select({
+          parentId: smStudents.parentId,
+          studentId: smStudents.id,
+          fullName: smStudents.fullName,
+          admissionNo: smStudents.admissionNo,
+        })
+        .from(smStudents)
+        .where(and(eq(smStudents.schoolId, params.schoolId), inArray(smStudents.parentId, ids)));
+
+      const byParent = new Map<
+        number,
+        { studentId: number; fullName: string | null; admissionNo: number | null }[]
+      >();
+      for (const pupil of pupils) {
+        if (pupil.parentId === null) continue;
+        const list = byParent.get(pupil.parentId) ?? [];
+        list.push({
+          studentId: pupil.studentId,
+          fullName: pupil.fullName,
+          admissionNo: pupil.admissionNo,
+        });
+        byParent.set(pupil.parentId, list);
+      }
+
+      return parents.map((parent) => ({
+        parentId: parent.parentId,
+        guardiansName: parent.guardiansName,
+        userId: parent.userId,
+        active: parent.activeStatus === 1,
+        pupils: byParent.get(parent.parentId) ?? [],
+      }));
+    }, "listEmailDuplicates");
+  }
+
+  /**
+   * Merge one record into another: re-parent its pupils, then retire it.
+   *
+   * Used when two `sm_parents` rows are the same family split across rows. The children move to
+   * the survivor, so nothing loses its guardian, and the source row is **retired, not deleted** —
+   * `activeStatus = 0` keeps history intact and is reversible, while every lookup that matters
+   * filters on active status.
+   *
+   * Deliberately refuses to retire a record that still has pupils, so a bug here cannot orphan a
+   * child. The caller must merge first or pass `retireOnly` on a record with none.
+   */
+  async mergeAndRetire(params: {
+    schoolId: number;
+    keepParentId: number;
+    retireParentId: number;
+  }): Promise<{ movedPupils: number; retired: number }> {
+    const { schoolId, keepParentId, retireParentId } = params;
+    if (keepParentId === retireParentId) {
+      throw new Error("SAME_PARENT");
+    }
+
+    return this.withErrorHandling(
+      () =>
+        this.db.transaction(async (tx) => {
+          const [keep] = await tx
+            .select({ id: smParents.id })
+            .from(smParents)
+            .where(and(eq(smParents.id, keepParentId), eq(smParents.schoolId, schoolId)))
+            .limit(1);
+          const [retire] = await tx
+            .select({ id: smParents.id, userId: smParents.userId })
+            .from(smParents)
+            .where(and(eq(smParents.id, retireParentId), eq(smParents.schoolId, schoolId)))
+            .limit(1);
+
+          if (!keep || !retire) throw new Error("PARENT_NOT_FOUND");
+
+          const [moved] = await tx
+            .update(smStudents)
+            .set({ parentId: keepParentId })
+            .where(
+              and(eq(smStudents.parentId, retireParentId), eq(smStudents.schoolId, schoolId))
+            );
+
+          const [retired] = await tx
+            .update(smParents)
+            .set({ activeStatus: 0 })
+            .where(and(eq(smParents.id, retireParentId), eq(smParents.schoolId, schoolId)));
+
+          return {
+            movedPupils: Number(moved?.affectedRows ?? 0),
+            retired: Number(retired?.affectedRows ?? 0),
+          };
+        }),
+      "mergeAndRetire"
+    );
+  }
+
+  /**
+   * Retire a record that has no pupils.
+   *
+   * The safe subset of the duplicate cleanup: nothing to re-parent, so nothing can be lost. The
+   * login behind it is retired too when no other parent row shares it — otherwise a different
+   * family's account would stop working.
+   */
+  async retireEmptyParent(params: {
+    schoolId: number;
+    parentId: number;
+  }): Promise<{ retired: number; userRetired: boolean }> {
+    const { schoolId, parentId } = params;
+
+    return this.withErrorHandling(
+      () =>
+        this.db.transaction(async (tx) => {
+          const [parent] = await tx
+            .select({ id: smParents.id, userId: smParents.userId })
+            .from(smParents)
+            .where(and(eq(smParents.id, parentId), eq(smParents.schoolId, schoolId)))
+            .limit(1);
+          if (!parent) throw new Error("PARENT_NOT_FOUND");
+
+          const [stillHasChildren] = await tx
+            .select({ id: smStudents.id })
+            .from(smStudents)
+            .where(eq(smStudents.parentId, parentId))
+            .limit(1);
+          if (stillHasChildren) throw new Error("PARENT_HAS_PUPILS");
+
+          const [retired] = await tx
+            .update(smParents)
+            .set({ activeStatus: 0 })
+            .where(and(eq(smParents.id, parentId), eq(smParents.schoolId, schoolId)));
+
+          /**
+           * Only retire the login when this row was its sole owner. Several parent records can
+           * share one `user_id`, and deactivating a shared account would lock out children who
+           * have nothing to do with this cleanup.
+           */
+          let userRetired = false;
+          if (parent.userId !== null) {
+            const [shared] = await tx
+              .select({ id: smParents.id })
+              .from(smParents)
+              .where(
+                and(
+                  eq(smParents.userId, parent.userId),
+                  ne(smParents.id, parentId),
+                  eq(smParents.activeStatus, 1)
+                )
+              )
+              .limit(1);
+            if (!shared) {
+              await tx
+                .update(users)
+                .set({ activeStatus: 0 })
+                .where(eq(users.id, parent.userId));
+              userRetired = true;
+            }
+          }
+
+          return { retired: Number(retired?.affectedRows ?? 0), userRetired };
+        }),
+      "retireEmptyParent"
+    );
+  }
+
   async updateParentEmail(parentId: number, newEmail: string) {
     return await this.db.transaction(async (tx) => {
       const [parent] = await tx

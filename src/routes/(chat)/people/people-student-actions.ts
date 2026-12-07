@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { getDatabase } from "$lib/server/db";
-import { smStudents } from "$lib/server/db/sms-schema";
+import { smParents, smStudents } from "$lib/server/db/sms-schema";
 import { StudentRepository } from "$lib/server/repository/student.repo";
 import {
   formNumber,
@@ -200,6 +200,30 @@ export async function createStudentAction(
   const guardianRelation: GuardianRelation =
     relationRaw === "father" || relationRaw === "mother" ? relationRaw : "other";
 
+  /**
+   * The admin's chosen parent record, when they picked one.
+   *
+   * Validated against the school before use: an id from another tenant would otherwise be accepted
+   * by the insert, and the child would hang off a family this school cannot see.
+   */
+  const parentRaw = formString(form, "parentId").trim();
+  let chosenParentId: number | undefined;
+  if (parentRaw) {
+    const parsed = Number(parentRaw);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return { ok: false, status: 400, error: "Invalid parent record" };
+    }
+    const [match] = await getDatabase().then((db) =>
+      db
+        .select({ id: smParents.id })
+        .from(smParents)
+        .where(and(eq(smParents.id, parsed), eq(smParents.schoolId, context.schoolId)))
+        .limit(1)
+    );
+    if (!match) return { ok: false, status: 400, error: "That parent record was not found" };
+    chosenParentId = parsed;
+  }
+
   const siblingRaw = formString(form, "siblingAdmissionNo").trim();
   let siblingAdmissionNo: number | undefined;
   if (siblingRaw) {
@@ -234,8 +258,37 @@ export async function createStudentAction(
     return { ok: false, status: 400, error: "That class is not active this year" };
   }
 
+  const studentRepo = context.provider.getRepo(StudentRepository);
+
+  /**
+   * Name clash, checked live.
+   *
+   * This used to be the export's `conflict` column, which meant a hand-typed pupil was never
+   * checked at all and a re-uploaded export without the enrichment column silently lost the flag.
+   * Same rule the admission list uses, so the two surfaces agree.
+   *
+   * A known clash is refused unless the clerk has explicitly confirmed it is a different child —
+   * deliberately a block and not a warning, because admitting a duplicate writes a learner with a
+   * fresh admission number that is then very hard to unpick.
+   */
+  const confirmedDistinct = formString(form, "confirmedDistinct") === "on";
+  const clash = await studentRepo.findExistingPupil({
+    schoolId: context.schoolId,
+    firstName,
+    lastName,
+    dateOfBirth,
+  });
+  if (clash && !confirmedDistinct) {
+    return {
+      ok: false,
+      status: 409,
+      error: `A pupil named ${clash.fullName || `${firstName} ${lastName}`} is already enrolled. Confirm this is a different child to continue.`,
+      clash: { fullName: clash.fullName, admissionNo: clash.admissionNo },
+    };
+  }
+
   try {
-    const created = await context.provider.getRepo(StudentRepository).createStudentIfNotExists({
+    const created = await studentRepo.createStudentIfNotExists({
       admissionNo,
       firstName,
       lastName,
@@ -252,6 +305,7 @@ export async function createStudentAction(
       guardiansName,
       guardiansMobile,
       guardiansEmail,
+      parentId: chosenParentId,
       siblingAdmissionNo,
     });
     return {

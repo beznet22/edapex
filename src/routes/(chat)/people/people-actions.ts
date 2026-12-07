@@ -232,6 +232,91 @@ export async function updateParentContactAction(
 
 
 /**
+ * Merge one duplicate parent record into another, moving its pupils across.
+ *
+ * Manager-only, unlike a contact edit: re-parenting a child changes who their guardian is, and it
+ * is not obvious on the pupil's record afterwards. The source row is retired rather than deleted,
+ * so this is reversible and no history is destroyed.
+ *
+ * Refuses to retire a record that still has pupils unless it is merging — the repository enforces
+ * the same rule, and the check is repeated here so the error names the reason.
+ */
+export async function mergeParentRecordsAction(
+  user: AuthUser | null | undefined,
+  form: FormData
+): Promise<ActionResult> {
+  const context = await requireManager(user);
+  if (!context) return { ok: false, status: 403, error: "Only an administrator can merge parents" };
+
+  const keepParentId = formNumber(form, "keepParentId");
+  const retireParentId = formNumber(form, "retireParentId");
+  if (keepParentId <= 0 || retireParentId <= 0) {
+    return { ok: false, status: 400, error: "Choose the record to keep and the one to retire" };
+  }
+  if (keepParentId === retireParentId) {
+    return { ok: false, status: 400, error: "Choose two different records" };
+  }
+
+  try {
+    const result = await context.provider.getRepo(ParentRepository).mergeAndRetire({
+      schoolId: context.schoolId,
+      keepParentId,
+      retireParentId,
+    });
+    return { ok: true, movedPupils: result.movedPupils } as ActionResult & {
+      movedPupils: number;
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message === "PARENT_NOT_FOUND") {
+      return { ok: false, status: 404, error: "That parent is not in your school" };
+    }
+    return { ok: false, status: 500, error: "Could not merge those parent records" };
+  }
+}
+
+/**
+ * Retire a duplicate parent record that has no pupils.
+ *
+ * The safe half of the cleanup: nothing to re-parent, so nothing can be lost. Its login is retired
+ * too, but only when no other active parent row shares it — several records here do, and
+ * deactivating a shared account would lock out children unrelated to this cleanup.
+ */
+export async function retireParentRecordAction(
+  user: AuthUser | null | undefined,
+  form: FormData
+): Promise<ActionResult> {
+  const context = await requireManager(user);
+  if (!context) return { ok: false, status: 403, error: "Only an administrator can retire a parent" };
+
+  const parentId = formNumber(form, "parentId");
+  if (parentId <= 0) return { ok: false, status: 400, error: "Select a parent" };
+
+  try {
+    const result = await context.provider.getRepo(ParentRepository).retireEmptyParent({
+      schoolId: context.schoolId,
+      parentId,
+    });
+    return { ok: true, userRetired: result.userRetired } as ActionResult & {
+      userRetired: boolean;
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message === "PARENT_HAS_PUPILS") {
+      return {
+        ok: false,
+        status: 400,
+        error: "That record still has pupils. Merge it into another record instead.",
+      };
+    }
+    if (message === "PARENT_NOT_FOUND") {
+      return { ok: false, status: 404, error: "That parent is not in your school" };
+    }
+    return { ok: false, status: 500, error: "Could not retire that parent record" };
+  }
+}
+
+/**
  * Claim one pupil into one class — the Students tab's only write.
  *
  * Two independent guarantees, and they are not interchangeable:

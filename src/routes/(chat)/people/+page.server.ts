@@ -8,6 +8,8 @@ import {
   setStaffAdminAction,
   transferStudentAction,
   demoteStudentAction,
+  mergeParentRecordsAction,
+  retireParentRecordAction,
   updateParentContactAction,
   updateStaffAction,
 } from "./people-actions";
@@ -118,6 +120,16 @@ export const actions: Actions = {
   },
   updateParentContact: async ({ request, locals }) => {
     const result = await updateParentContactAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true };
+  },
+  mergeParents: async ({ request, locals }) => {
+    const result = await mergeParentRecordsAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true };
+  },
+  retireParent: async ({ request, locals }) => {
+    const result = await retireParentRecordAction(locals.user, await request.formData());
     if (!result.ok) return actionFailure(result);
     return { success: true };
   },

@@ -43,7 +43,7 @@ import { and, eq } from "drizzle-orm";
 import * as schema from "../../src/lib/server/db/sms-schema";
 import { parseRegister } from "../../src/lib/server/promotions/register-parse";
 import { collapse } from "../../src/lib/server/promotions/register-parse";
-import { normaliseName } from "../../src/lib/promotions/name";
+import { nameKey } from "../../src/lib/promotions/name";
 
 const SCHOOL_ID = 1;
 const REGISTER = "docs/people-page/assets/LLA_Learners_Register_Details.csv";
@@ -75,10 +75,6 @@ const EXTRA_COLUMNS = [
 ] as const;
 
 /** Order-insensitive token key: `JASON IFEANYI EBUBECHUKWU` === `IFEANYI EBUBECHUKWU JASON`. */
-function nameKey(name: string): string {
-  return normaliseName(name).split(" ").filter(Boolean).sort().join(" ");
-}
-
 /** RFC 4180 quoting — guardian names contain commas and the occasional quote. */
 function csvCell(value: string | number | null | undefined): string {
   const text = value === null || value === undefined ? "" : String(value);

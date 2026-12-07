@@ -27,6 +27,7 @@ import {
   smAcademicYears,
 } from "$lib/server/db/sms-schema";
 import { searchOrder, searchRank } from "../people/search-rank";
+import { nameKey } from "$lib/promotions/name";
 import { BaseRepository } from "./base.repo";
 import { DbError } from "$lib/server/helpers/errors";
 import type { Attendance } from "$lib/schema/result-input";
@@ -115,6 +116,23 @@ export type ClassStudent = {
 /** Guardian relation type */
 export type GuardianRelation = "father" | "mother" | "other";
 
+/**
+ * A parent record the admin can link a new pupil to.
+ *
+ * One entry per `sm_parents` **row**, not per email. The live data has emails shared by up to three
+ * separate parent rows (sometimes all pointing at one `user_id`), so collapsing them by email would
+ * hide a choice the admin has to make.
+ */
+export type ParentCandidate = {
+  parentId: number;
+  guardiansName: string | null;
+  guardiansEmail: string | null;
+  guardiansMobile: string | null;
+  /** The login behind this record. Several parent rows can share one. */
+  userId: number | null;
+  pupils: { fullName: string | null; admissionNo: number | null }[];
+};
+
 /** Minimal required input for creating a new student */
 export type CreateStudentInput = {
   // Student info
@@ -137,6 +155,14 @@ export type CreateStudentInput = {
   guardiansName: string;
   guardiansMobile: string;
   guardiansEmail: string;
+  /**
+   * A parent the admin explicitly chose.
+   *
+   * When set, `createStudentIfNotExists` links this record and **skips the sibling and email
+   * matching entirely** — a human has already answered the question, and re-deciding it would be
+   * the silent guess the picker exists to prevent.
+   */
+  parentId?: number;
   // Optional sibling linkage
   siblingAdmissionNo?: number;
 };
@@ -168,6 +194,7 @@ export class StudentRepository extends BaseRepository {
       guardiansName,
       guardiansMobile,
       guardiansEmail,
+      parentId: chosenParentId,
       siblingAdmissionNo,
       tx,
     } = input;
@@ -209,10 +236,27 @@ export class StudentRepository extends BaseRepository {
       let parentPassword: string | undefined = undefined;
       let parentUserId: number | null = null;
 
-      // Step 2: Try to find existing parent via sibling or email
+      /**
+       * Step 2: resolve the parent.
+       *
+       * An explicit `parentId` short-circuits every heuristic below. When an admin has picked a
+       * record in the picker, that decision is final — re-running sibling/email matching on top of
+       * it could quietly attach the child to a different family than the one they chose, which is
+       * precisely the failure the picker exists to prevent.
+       */
       let existingParentRecord: typeof smParents.$inferSelect | null = null;
 
-      if (siblingAdmissionNo) {
+      if (chosenParentId) {
+        const [chosen] = await client
+          .select()
+          .from(smParents)
+          .where(eq(smParents.id, chosenParentId))
+          .limit(1);
+        if (!chosen) throw new Error("PARENT_NOT_FOUND");
+        existingParentRecord = chosen;
+      }
+
+      if (!existingParentRecord && siblingAdmissionNo) {
         const results = await client
           .select({
             parent: smParents,
@@ -1327,6 +1371,118 @@ export class StudentRepository extends BaseRepository {
         .limit(1);
       return row?.id ?? null;
     }, "resolveGenderId");
+  }
+
+  /**
+   * Every parent record that carries this guardian email, with the pupils already linked to it.
+   *
+   * This is what the parent picker offers. It returns **one entry per `sm_parents` row** rather
+   * than one per email, because the live data genuinely has several rows for one address — and
+   * sometimes all of them point at the same `user_id`. Collapsing them would present a choice as if
+   * it were settled.
+   *
+   * The comparison is case-insensitive: emails are lowercased on some write paths but not all, and
+   * a case mismatch showing "no matches" is how a duplicate parent gets created.
+   */
+  async findParentCandidatesByEmail(params: {
+    schoolId: number;
+    email: string;
+  }): Promise<ParentCandidate[]> {
+    const email = params.email.trim().toLowerCase();
+    if (email === "") return [];
+
+    return this.withErrorHandling(async () => {
+      const parents = await this.db
+        .select({
+          parentId: smParents.id,
+          guardiansName: smParents.guardiansName,
+          guardiansEmail: smParents.guardiansEmail,
+          guardiansMobile: smParents.guardiansMobile,
+          userId: smParents.userId,
+        })
+        .from(smParents)
+        .where(
+          and(
+            eq(smParents.schoolId, params.schoolId),
+            eq(smParents.activeStatus, 1),
+            eq(sql`LOWER(TRIM(${smParents.guardiansEmail}))`, email)
+          )
+        );
+
+      if (parents.length === 0) return [];
+
+      const ids = parents.map((parent) => parent.parentId);
+      const pupils = await this.db
+        .select({
+          parentId: smStudents.parentId,
+          fullName: smStudents.fullName,
+          admissionNo: smStudents.admissionNo,
+        })
+        .from(smStudents)
+        .where(and(eq(smStudents.schoolId, params.schoolId), inArray(smStudents.parentId, ids)));
+
+      const byParent = new Map<number, { fullName: string | null; admissionNo: number | null }[]>();
+      for (const pupil of pupils) {
+        if (pupil.parentId === null) continue;
+        const list = byParent.get(pupil.parentId) ?? [];
+        list.push({ fullName: pupil.fullName, admissionNo: pupil.admissionNo });
+        byParent.set(pupil.parentId, list);
+      }
+
+      return parents.map((parent) => ({
+        ...parent,
+        pupils: byParent.get(parent.parentId) ?? [],
+      }));
+    }, "findParentCandidatesByEmail");
+  }
+
+  /**
+   * Whether a pupil with this name (and birth date) is already on file.
+   *
+   * This is the live check `AdmissionService.listCandidates` performs against the whole school, but
+   * for **one** pupil. It replaces reliance on the export's `conflict` column: that flag is written
+   * once by `scripts/promotions/export-new-students.ts`, so a hand-typed pupil never had a check at
+   * all, and a re-uploaded export without the enrichment column silently lost it.
+   *
+   * Name alone is not enough — the register contains repeated names, and two children can genuinely
+   * share one. With no birth date there is nothing to disambiguate them, so the name alone counts as
+   * a match: admitting would duplicate a child, and the caller asks a human to confirm.
+   *
+   * The comparison sorts the name's tokens, so `OKONKWO CHIAMAKA` and `CHIAMAKA OKONKWO` are the
+   * same pupil. That is the same rule the export uses (`nameKey`), which is why three pupils in this
+   * intake are flagged despite their names appearing in a different order.
+   */
+  async findExistingPupil(params: {
+    schoolId: number;
+    firstName: string;
+    lastName: string;
+    dateOfBirth?: string | null;
+  }): Promise<{ id: number; fullName: string; admissionNo: number | null } | null> {
+    const target = nameKey(`${params.lastName} ${params.firstName}`);
+    if (target === "") return null;
+
+    return this.withErrorHandling(async () => {
+      const rows = await this.db
+        .select({
+          id: smStudents.id,
+          fullName: smStudents.fullName,
+          admissionNo: smStudents.admissionNo,
+          dateOfBirth: smStudents.dateOfBirth,
+        })
+        .from(smStudents)
+        .where(eq(smStudents.schoolId, params.schoolId));
+
+      const wanted = params.dateOfBirth ?? null;
+      const hit = rows.find((row) => {
+        if (nameKey(row.fullName ?? "") !== target) return false;
+        // A known birth date must agree. Without one, the name alone is the only signal there is.
+        return wanted === null || (row.dateOfBirth ?? null) === wanted;
+      });
+
+      return hit
+        ? { id: hit.id, fullName: hit.fullName ?? "", admissionNo: hit.admissionNo ?? null }
+        : null;
+    }, "findExistingPupil");
   }
 
   /**
