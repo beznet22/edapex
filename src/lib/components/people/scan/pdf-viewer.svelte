@@ -36,15 +36,36 @@
   let {
     /** The PDF to show. When null, the caller's own empty state is used. */
     url,
-    /** Width the page is scaled to; 0 falls back to natural size. */
+    /** Container width, measured by the caller. 0 falls back to natural size. */
     width = 0,
+    /** Container height. Without it an A4 page at full width overflows and scrolls. */
+    height = 0,
     /** Where to send the user when the document itself fails. */
     onretry,
   }: {
     url: string | null;
     width?: number;
+    height?: number;
     onretry?: () => void;
   } = $props();
+
+  /**
+   * Fit, don't crop.
+   *
+   * Scaling by width alone makes an A4 page taller than a 70dvh sheet, so the viewer grows a
+   * horizontal *and* a vertical scrollbar and reads as broken rather than zoomed out. The smaller
+   * ratio is the largest scale at which the whole page fits.
+   */
+  function fitScale(
+    pageWidth: number,
+    pageHeight: number,
+    containerWidth: number,
+    containerHeight: number
+  ): number {
+    if (!containerWidth) return 1;
+    if (!containerHeight) return containerWidth / pageWidth;
+    return Math.min(containerWidth / pageWidth, containerHeight / pageHeight);
+  }
 
   const WASM_URL = "/pdfjs/pdfium.wasm";
 
@@ -204,7 +225,7 @@
               </div>
             {:else if documentContent.isLoaded}
               {#snippet renderPage(page: RenderPageProps)}
-                {@const pageScale = width ? width / page.width : 1}
+                {@const pageScale = fitScale(page.width, page.height, width, height)}
                 <div
                   style:width="{page.width * pageScale}px"
                   style:height="{page.height * pageScale}px"

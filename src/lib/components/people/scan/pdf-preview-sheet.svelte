@@ -37,12 +37,19 @@
   } = $props();
 
   let containerWidth = $state(0);
+  let containerHeight = $state(0);
   let containerRef = $state<HTMLDivElement | null>(null);
 
+  /**
+   * Both dimensions are observed, not just width: the viewer fits the page inside whichever is
+   * tighter. Measuring width alone made an A4 page overflow a 70dvh sheet and grow scrollbars.
+   */
   $effect(() => {
     if (!containerRef) return;
     const observer = new ResizeObserver((entries) => {
-      containerWidth = entries[0]?.contentRect.width ?? 0;
+      const box = entries[0]?.contentRect;
+      containerWidth = box?.width ?? 0;
+      containerHeight = box?.height ?? 0;
     });
     observer.observe(containerRef);
     return () => observer.disconnect();
@@ -88,7 +95,7 @@
         Preparing the result sheet…
       </div>
     {:else}
-      <PdfViewer url={pdfUrl} width={containerWidth} />
+      <PdfViewer url={pdfUrl} width={containerWidth} height={containerHeight} />
     {/if}
   </div>
 </ResponsiveSheet>

@@ -17,6 +17,21 @@
    * sheet, so a duplicated renderer would make it diagnose something else.
    */
   const wasmUrl = "/pdfjs/pdfium.wasm";
+
+  let containerWidth = $state(0);
+  let containerHeight = $state(0);
+  let containerRef = $state<HTMLDivElement | null>(null);
+
+  $effect(() => {
+    if (!containerRef) return;
+    const observer = new ResizeObserver((entries) => {
+      const box = entries[0]?.contentRect;
+      containerWidth = box?.width ?? 0;
+      containerHeight = box?.height ?? 0;
+    });
+    observer.observe(containerRef);
+    return () => observer.disconnect();
+  });
 </script>
 
 <svelte:head>
@@ -42,7 +57,7 @@
     </p>
   </div>
 
-  <div class="h-[70dvh] rounded-lg border border-border p-2">
-    <PdfViewer url={pdfUrl} />
+  <div class="h-[70dvh] rounded-lg border border-border p-2" bind:this={containerRef}>
+    <PdfViewer url={pdfUrl} width={containerWidth} height={containerHeight} />
   </div>
 </div>
