@@ -22,6 +22,13 @@ export type PeopleActionReply =
         attendance: number;
         remarks: number;
       };
+      /** Subjects already held by another teacher — see `assignTeacherAction`. */
+      conflicts?: {
+        offeringId: number;
+        subjectName: string | null;
+        teacherId: number | null;
+        teacherName: string | null;
+      }[];
     }
   | { kind: "error"; error: string };
 
@@ -55,6 +62,26 @@ function messageFrom(value: unknown, fallback: string): string {
   return fallback;
 }
 
+function conflictsFrom(
+  value: unknown[]
+): Extract<PeopleActionReply, { kind: "failure" }>["conflicts"] {
+  const out: NonNullable<
+    Extract<PeopleActionReply, { kind: "failure" }>["conflicts"]
+  > = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+    const offeringId = Number(entry.offeringId);
+    if (!Number.isInteger(offeringId) || offeringId <= 0) continue;
+    out.push({
+      offeringId,
+      subjectName: typeof entry.subjectName === "string" ? entry.subjectName : null,
+      teacherId: typeof entry.teacherId === "number" ? entry.teacherId : null,
+      teacherName: typeof entry.teacherName === "string" ? entry.teacherName : null,
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 export async function submitPeopleAction(
   url: string,
   payload: FormData
@@ -70,10 +97,15 @@ export async function submitPeopleAction(
     }
     if (result.type === "failure") {
       const work = isRecord(result.data) ? workFrom(result.data.work) : undefined;
+      const conflicts =
+        isRecord(result.data) && Array.isArray(result.data.conflicts)
+          ? conflictsFrom(result.data.conflicts)
+          : undefined;
       return {
         kind: "failure",
         error: messageFrom(result.data, "Could not save"),
         ...(work === undefined ? {} : { work }),
+        ...(conflicts === undefined ? {} : { conflicts }),
       };
     }
     return { kind: "error", error: messageFrom(result.error, "Could not save") };

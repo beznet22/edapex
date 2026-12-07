@@ -11,11 +11,13 @@ import type { AuthUser } from "$lib/types/auth-types";
 export type ActionSuccess = { ok: true };
 
 export function actionFailure(result: ActionFailure) {
-  // `work` rides along when the refusal is about recorded marks, so the dialog can name the figures
-  // instead of asking the caller to confirm an unnamed quantity.
+  // Extra detail rides along with the refusal so the dialog can name what is at stake instead of
+  // asking the caller to confirm an unnamed quantity: `work` for recorded marks, `conflicts` for
+  // subjects already held by another teacher.
   return fail(result.status, {
     error: result.error,
     ...(result.work === undefined ? {} : { work: result.work }),
+    ...(result.conflicts === undefined ? {} : { conflicts: result.conflicts }),
   });
 }
 
@@ -33,6 +35,13 @@ export type ActionFailure = {
   status: number;
   error: string;
   work?: StudentYearWork;
+  /** Subjects already assigned to another teacher — see `assignTeacherAction`. */
+  conflicts?: {
+    offeringId: number;
+    subjectName: string | null;
+    teacherId: number | null;
+    teacherName: string | null;
+  }[];
 };
 export type ActionResult = ActionSuccess | ActionFailure;
 

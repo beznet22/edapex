@@ -12,12 +12,15 @@
  * year exactly as it found it.
  */
 import { beforeEach, describe, expect, it } from "vitest";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { getDatabase } from "$lib/server/db";
-import { smAcademicYears, smClasses } from "$lib/server/db/sms-schema";
+import { smAcademicYears, smClasses, smStaffs, smSubjects } from "$lib/server/db/sms-schema";
 import { createTenantContext } from "$lib/server/mastra/tenant-context";
 import { ScopedRepositoryProvider } from "$lib/server/mastra/scoped-repository";
-import { AssignmentRepository } from "$lib/server/repository/assignment.repo";
+import {
+  AssignmentRepository,
+  AssignmentReplaceRequiredError,
+} from "$lib/server/repository/assignment.repo";
 
 const SCHOOL_ID = 1;
 
@@ -240,6 +243,97 @@ describe("clearOfferingTeacher", () => {
       expect(after).toHaveLength(1);
       expect(after[0].teacherId).toBeNull();
       expect(after[0].active).toBe(true);
+    } finally {
+      await dropClass(made.classId);
+    }
+  });
+});
+
+describe("conflict detail", () => {
+  beforeEach(dropStrayTestClasses);
+
+  it("names the subject and teacher when a replace is required", async () => {
+    /**
+     * The generic "confirm the replacement" checkbox asked the admin to agree to an unnamed takeover.
+     * `describeOfferings` is what lets the dialog ask the real question — "take MUSIC from Ade?" — so
+     * this pins that the ids carried by `AssignmentReplaceRequiredError` resolve to something a
+     * person can read.
+     */
+    const academicId = await activeYearId();
+    const assignments = await repo();
+    const db = await getDatabase();
+
+    const made = await assignments.createClass({
+      schoolId: SCHOOL_ID,
+      academicId,
+      className: `ZZ TEST ${Date.now()}`,
+      sectionCount: 1,
+      actorId: 1,
+    });
+
+    try {
+      const sectionId = made.sections[0].sectionId;
+      const staff = await db
+        .select({ id: smStaffs.id })
+        .from(smStaffs)
+        .where(eq(smStaffs.activeStatus, 1))
+        .limit(2);
+      const [subject] = await db.select({ id: smSubjects.id }).from(smSubjects).limit(1);
+
+      await assignments.createOfferings({
+        schoolId: SCHOOL_ID,
+        academicId,
+        classId: made.classId,
+        sectionId,
+        subjectIds: [subject.id],
+        actorId: 1,
+      });
+
+      const [offering] = await assignments.listOfferings({
+        schoolId: SCHOOL_ID,
+        academicId,
+        classId: made.classId,
+        sectionId,
+      });
+      await assignments.assignOfferingTeacher({
+        schoolId: SCHOOL_ID,
+        academicId,
+        offeringIds: [offering.id],
+        teacherId: staff[0].id,
+        replace: false,
+        actorId: 1,
+      });
+
+      // A second teacher asking for the same subject must be told to confirm…
+      await expect(
+        assignments.assignOfferingTeacher({
+          schoolId: SCHOOL_ID,
+          academicId,
+          offeringIds: [offering.id],
+          teacherId: staff[1].id,
+          replace: false,
+          actorId: 1,
+        })
+      ).rejects.toBeInstanceOf(AssignmentReplaceRequiredError);
+
+      // …and the mistake must not have been written. `replace` is refused before any update.
+      const [still] = await assignments.listOfferings({
+        schoolId: SCHOOL_ID,
+        academicId,
+        classId: made.classId,
+        sectionId,
+      });
+      expect(still.teacherId).toBe(staff[0].id);
+
+      // The dialog gets readable names, not ids.
+      const detail = await assignments.describeOfferings({
+        schoolId: SCHOOL_ID,
+        academicId,
+        offeringIds: [offering.id],
+      });
+      expect(detail).toHaveLength(1);
+      expect(detail[0].subjectName).toBeTruthy();
+      expect(detail[0].teacherName).toBeTruthy();
     } finally {
       await dropClass(made.classId);
     }

@@ -123,10 +123,30 @@ export async function createOfferingsAction(
   }
 }
 
+/**
+ * A subject that already belongs to a different teacher.
+ *
+ * Returned instead of a generic "confirm the replacement" so the dialog can name the teacher and
+ * the subject, and let the admin decide per row — which is the actual question, and a checkbox
+ * cannot express it.
+ */
+export interface AssignmentConflictDetail {
+  offeringId: number;
+  subjectName: string | null;
+  teacherId: number | null;
+  teacherName: string | null;
+}
+
 export async function assignTeacherAction(
   user: AuthUser | null | undefined,
   form: FormData
-): Promise<ActionResult & { updated?: number; skipped?: number }> {
+): Promise<
+  ActionResult & {
+    updated?: number;
+    skipped?: number;
+    conflicts?: AssignmentConflictDetail[];
+  }
+> {
   const context = await requireManager(user);
   if (!context) return { ok: false, status: 403, error: "Not permitted" };
 
@@ -159,10 +179,26 @@ export async function assignTeacherAction(
     return { ok: true, updated: result.updated, skipped: result.skipped };
   } catch (error) {
     if (error instanceof AssignmentReplaceRequiredError) {
+      /**
+       * Name what is being taken over. The error carries the offering ids; resolving them here keeps
+       * the dialog from needing a second request just to tell the admin whose subjects these are.
+       */
+      const conflicts = await context.provider
+        .getRepo(AssignmentRepository)
+        .describeOfferings({
+          schoolId: context.schoolId,
+          academicId,
+          offeringIds: error.offeringIds,
+        });
+
       return {
         ok: false,
         status: 409,
-        error: "One of these subjects already has a different teacher. Confirm the replacement.",
+        error:
+          conflicts.length === 0
+            ? "One of these subjects already has a different teacher."
+            : `${conflicts.length} subject${conflicts.length === 1 ? " already belongs" : "s already belong"} to another teacher.`,
+        conflicts,
       };
     }
     if (error instanceof AssignmentConflictError) {

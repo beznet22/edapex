@@ -277,6 +277,60 @@ export class AssignmentRepository extends LegacyAssignmentRepository {
     }, "clearOfferingTeacher");
   }
 
+  /**
+   * Describe offerings by id, with their current teacher.
+   *
+   * `assignOfferingTeacher` raises `AssignmentReplaceRequiredError` carrying only ids. An admin
+   * deciding whether to take a subject over needs to know *whose* it is and *what* it is, so this
+   * resolves them in one query rather than making the dialog ask again.
+   */
+  async describeOfferings(params: {
+    schoolId: number;
+    academicId: number;
+    offeringIds: number[];
+  }): Promise<
+    { offeringId: number; subjectName: string | null; teacherId: number | null; teacherName: string | null }[]
+  > {
+    const { schoolId, academicId } = params;
+    const offeringIds = params.offeringIds.filter(
+      (id) => Number.isInteger(id) && id > 0
+    );
+    if (offeringIds.length === 0) return [];
+
+    return this.withErrorHandling(async () => {
+      const rows = await this.db
+        .select({
+          offeringId: schema.smAssignSubjects.id,
+          subjectName: schema.smSubjects.subjectName,
+          teacherId: schema.smAssignSubjects.teacherId,
+          // Staff rows carry a display name that may be null for older records.
+          fullName: schema.smStaffs.fullName,
+          firstName: schema.smStaffs.firstName,
+          lastName: schema.smStaffs.lastName,
+        })
+        .from(schema.smAssignSubjects)
+        .leftJoin(schema.smSubjects, eq(schema.smSubjects.id, schema.smAssignSubjects.subjectId))
+        .leftJoin(schema.smStaffs, eq(schema.smStaffs.id, schema.smAssignSubjects.teacherId))
+        .where(
+          and(
+            inArray(schema.smAssignSubjects.id, offeringIds),
+            eq(schema.smAssignSubjects.schoolId, schoolId),
+            eq(schema.smAssignSubjects.academicId, academicId)
+          )
+        );
+
+      return rows.map((row) => {
+        const assembled = `${row.firstName ?? ""} ${row.lastName ?? ""}`.trim();
+        return {
+          offeringId: row.offeringId,
+          subjectName: row.subjectName,
+          teacherId: row.teacherId,
+          teacherName: row.fullName ?? (assembled.length > 0 ? assembled : null),
+        };
+      });
+    }, "describeOfferings");
+  }
+
   async assignOfferingTeacher(params: {
     schoolId: number;
     academicId: number;

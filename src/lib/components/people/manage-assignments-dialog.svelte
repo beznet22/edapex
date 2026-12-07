@@ -4,8 +4,6 @@
   import DialogShell from "./dialog-shell.svelte";
   import FormField from "./form-field.svelte";
   import { Button } from "$lib/components/ui/button";
-  import { Checkbox } from "$lib/components/ui/checkbox";
-  import { Label } from "$lib/components/ui/label";
   import PeopleSelect from "./people-select.svelte";
   import ClassSubjectStep from "./class-subject-step.svelte";
   import AssignTeacherStep from "./assign-teacher-step.svelte";
@@ -54,10 +52,16 @@
   let offeringsBusy = $state(false);
   let selectedOfferings = $state<number[]>([]);
   let teacherId = $state<number>(0);
-  let replace = $state(false);
   let creatingClass = $state(false);
   let createClassError = $state<string | null>(null);
   let unassigningId = $state<number | null>(null);
+  /**
+   * Subjects already held by someone else, returned by the server when a plain assign is refused.
+   * Non-empty means the admin has to decide, per subject, whether to take it over.
+   */
+  let blockedAssignments = $state<
+    { offeringId: number; subjectName: string | null; teacherId: number | null; teacherName: string | null }[]
+  >([]);
 
   async function loadConfig(): Promise<void> {
     loading = true;
@@ -85,6 +89,7 @@
   async function selectClass(option: ClassOption): Promise<void> {
     selectedClass = option;
     selectedOfferings = [];
+    blockedAssignments = [];
     offeringsBusy = true;
     try {
       const params = new URLSearchParams({
@@ -113,8 +118,8 @@
       selectedSubjects = [];
       offerings = [];
       selectedOfferings = [];
+      blockedAssignments = [];
       teacherId = presetTeacherId ?? 0;
-      replace = false;
       void loadConfig();
     }
   });
@@ -216,16 +221,48 @@
     }
   }
 
-  async function assignTeacher(): Promise<void> {
-    if (!selectedClass || teacherId <= 0) return;
-    const result = await post("?/assignTeacher", {
-      offeringIds: selectedOfferings.join(","),
-      teacherId: String(teacherId),
-      replace: replace ? "true" : "false",
-    });
-    if (!result.ok) return;
-    toast.success(`Updated ${numberField(result.body, "updated")} class subjects`);
-    if (selectedClass) await selectClass(selectedClass);
+  /**
+   * Assign the selected class subjects to one teacher.
+   *
+   * `confirmReplace` is set only from the conflict panel. It is safe to send **all** the selected
+   * offerings with it: `replace` only affects rows whose teacher is someone else, and those are
+   * exactly the rows the panel named. The uncontested ones have no teacher, so it changes nothing
+   * for them.
+   *
+   * Sending only the contested ids instead would be wrong — `assignOfferingTeacher` throws *before*
+   * writing, inside one transaction, so the first attempt assigned nothing at all, free subjects
+   * included.
+   */
+  async function assignTeacher(confirmReplace = false): Promise<void> {
+    if (!selectedClass || teacherId <= 0 || selectedOfferings.length === 0) return;
+
+    pending = true;
+    error = null;
+    try {
+      const payload = new FormData();
+      payload.set("offeringIds", selectedOfferings.join(","));
+      payload.set("teacherId", String(teacherId));
+      payload.set("replace", confirmReplace ? "true" : "false");
+      const reply = await submitPeopleAction("?/assignTeacher", payload);
+
+      if (reply.kind === "failure" && reply.conflicts !== undefined && reply.conflicts.length > 0) {
+        blockedAssignments = reply.conflicts;
+        return;
+      }
+      if (reply.kind !== "success") {
+        error = reply.error;
+        return;
+      }
+
+      blockedAssignments = [];
+      await invalidateAll();
+      toast.success(`Updated ${numberField(reply.data, "updated")} class subjects`);
+      if (selectedClass) await selectClass(selectedClass);
+    } catch {
+      error = "Could not assign the teacher";
+    } finally {
+      pending = false;
+    }
   }
 
   function teacherLabel(teacher: {
@@ -313,28 +350,45 @@
         onunassign={(offering) => void unassignTeacher(offering)}
         unassigning={unassigningId}
       />
-      <div class="grid gap-2 sm:grid-cols-2">
-        <FormField label="Teacher" for="assignment-teacher">
-          <PeopleSelect
-            id="assignment-teacher"
-            ariaLabel="Teacher"
-            value={teacherId > 0 ? String(teacherId) : ""}
-            options={teacherOptions}
-            placeholder="Select a teacher"
-            onchange={(next) => (teacherId = Number(next))}
-          />
-        </FormField>
-        <div class="flex min-h-11 items-center gap-2">
-          <Checkbox
-            id="assignment-replace"
-            checked={replace}
-            onCheckedChange={(next) => (replace = next === true)}
-          />
-          <Label for="assignment-replace" class="text-sm font-normal text-muted-foreground">
-            Replace an existing teacher
-          </Label>
+      <FormField label="Teacher" for="assignment-teacher">
+        <PeopleSelect
+          id="assignment-teacher"
+          ariaLabel="Teacher"
+          value={teacherId > 0 ? String(teacherId) : ""}
+          options={teacherOptions}
+          placeholder="Select a teacher"
+          onchange={(next) => (teacherId = Number(next))}
+        />
+      </FormField>
+
+      {#if blockedAssignments.length > 0}
+        <!--
+          Naming the subject and the teacher, instead of a "replace an existing teacher" checkbox.
+          The admin's question is "do I take THIS from THEM", which a single boolean cannot express —
+          and the only way to answer it is to see whose it is.
+        -->
+        <div class="rounded-lg border border-destructive/40 bg-destructive/5 p-3">
+          <p class="text-xs font-semibold uppercase tracking-wide text-destructive">
+            Already taught by someone else
+          </p>
+          <ul class="mt-2 space-y-1 text-sm">
+            {#each blockedAssignments as conflict (conflict.offeringId)}
+              <li class="flex flex-wrap items-center justify-between gap-2">
+                <span class="min-w-0 truncate text-foreground">
+                  {conflict.subjectName ?? "Subject"}
+                </span>
+                <span class="text-xs text-muted-foreground">
+                  {conflict.teacherName ?? `Teacher ${conflict.teacherId ?? "?"}`}
+                </span>
+              </li>
+            {/each}
+          </ul>
+          <p class="mt-2 text-xs text-muted-foreground">
+            Confirming moves {blockedAssignments.length === 1 ? "it" : "them"} to the teacher chosen
+            above. The previous teacher loses {blockedAssignments.length === 1 ? "it" : "them"}.
+          </p>
         </div>
-      </div>
+      {/if}
 
     {:else if step === "conflicts"}
       <ConflictPanel conflicts={config.conflicts} labels={className} />
@@ -352,10 +406,17 @@
     {:else if step === "teacher"}
       <Button
         type="button"
+        variant={blockedAssignments.length > 0 ? "destructive" : "default"}
         disabled={pending || teacherId <= 0 || selectedOfferings.length === 0}
-        onclick={assignTeacher}
+        onclick={() => void assignTeacher(blockedAssignments.length > 0)}
       >
-        {pending ? "Working…" : "Assign teacher"}
+        {#if pending}
+          Working…
+        {:else if blockedAssignments.length > 0}
+          Take over {blockedAssignments.length} subject{blockedAssignments.length === 1 ? "" : "s"}
+        {:else}
+          Assign teacher
+        {/if}
       </Button>
     {/if}
   {/snippet}
