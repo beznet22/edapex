@@ -44,10 +44,11 @@ describe("parsePeopleParams — defaults", () => {
     });
   });
 
-  it("defaults teachers to the roster tab, but still lets them open the pool", () => {
-    // Admin-only tabs fall back to the teacher's landing tab.
+  it("defaults teachers to the roster tab, and lets them open the pool and parents", () => {
+    // `staff` stays admin-only: there is no teacher-facing reason to browse colleagues.
     expect(parse("tab=staff", false).tab).toBe("roster");
-    expect(parse("tab=parents", false).tab).toBe("roster");
+    // Parents are a teacher's own: the query restricts them to their roster's pupils.
+    expect(parse("tab=parents", false).tab).toBe("parents");
     // The pool is a teacher's own tab, so asking for it works.
     expect(parse("tab=students", false).tab).toBe("students");
     expect(parse("tab=duplicates", true).tab).toBe("staff");
@@ -99,14 +100,19 @@ describe("parsePeopleParams — normalization", () => {
     expect(parents).toMatchObject({ status: "duplicate", sort: "email" });
   });
 
-  it("accepts only the literal true for includeInactive and allYears", () => {
+  it("accepts only the literal true for includeInactive", () => {
     expect(parseTab("tab=staff&includeInactive=true", "staff").includeInactive).toBe(true);
     expect(parseTab("tab=staff&includeInactive=1", "staff").includeInactive).toBe(false);
+  });
 
-    const parents = parseTab("tab=parents&allYears=true", "parents");
-    expect(parents.allYears).toBe(true);
+  it("ignores allYears entirely — the header's year selector is the only year control", () => {
+    /**
+     * The per-tab toggle was how a wrong year filter stayed invisible: the list silently widened to
+     * every year and said so in small print. Scoping is derived from the pupil's enrolment now, so a
+     * stray `allYears` in an old link must not re-open the whole school.
+     */
+    expect(parseTab("tab=parents&allYears=true", "parents").allYears).toBe(false);
     expect(parseTab("tab=staff&allYears=true", "staff").allYears).toBe(false);
-    expect(parseTab("tab=parents&allYears=yes", "parents").allYears).toBe(false);
   });
 
   it("reads class and section ids for the roster and rejects invalid values", () => {
@@ -208,14 +214,12 @@ describe("buildPeopleUrl", () => {
     expect(next).toContain("tab=students");
   });
 
-  it("round-trips the parents All-years scope and clears it on reset", () => {
-    const current = new URL("https://school.test/people?tab=parents");
-    const next = buildPeopleUrl(current, { allYears: true });
-    expect(next).toContain("allYears=true");
-    expect(parseTab("tab=parents&allYears=true", "parents").allYears).toBe(true);
-    expect(buildPeopleUrl(new URL(next, "https://school.test"), { allYears: false })).toBe(
+  it("does not write an allYears scope into the URL", () => {
+    // The toggle is gone, so the tab's URL is just the tab — no year scope to round-trip.
+    expect(buildPeopleUrl(new URL("https://school.test/people?tab=parents"), {})).toBe(
       "/people?tab=parents"
     );
+    expect(parseTab("tab=parents&allYears=true", "parents").allYears).toBe(false);
   });
 
   it("round-trips parsed filters", () => {
@@ -234,7 +238,7 @@ describe("buildPeopleUrl", () => {
       tab: "parents",
       q: "ada",
       pageSize: 50,
-      allYears: true,
+      allYears: false,
       page: 3,
     });
   });

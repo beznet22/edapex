@@ -1,7 +1,21 @@
-import { and, asc, desc, eq, isNotNull, isNull, like, ne, or, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import {
   smParents,
   smStudents,
+  studentRecords,
   users,
 } from "$lib/server/db/sms-schema";
 import { searchOrder } from "../people/search-rank";
@@ -108,6 +122,7 @@ export class ParentRepository extends BaseRepository {
   async listDirectory(params: {
     schoolId: number;
     academicId: number | null;
+    /** Admin-only escape hatch. Removed from the Parents tab; kept for callers that need it. */
     allYears: boolean;
     q: string;
     status: ParentStatus;
@@ -115,17 +130,29 @@ export class ParentRepository extends BaseRepository {
     dir: SortDir;
     page: number;
     pageSize: number;
+    /**
+     * Narrow to these classes. `null` means no class restriction (admin, or no active year).
+     * A teacher passes their assigned classes, so they see only parents of pupils on their roster.
+     */
+    classSections?: { classId: number; sectionId: number }[] | null;
   }): Promise<{
     rows: ParentDirectoryRow[];
     total: number;
     stats: ParentStats;
+    /**
+     * Always `false`.
+     *
+     * This used to fall back to "every year" whenever the active year returned no rows, which is how
+     * a wrong year filter stayed invisible: the list silently widened and said so in small print.
+     * Scoping now goes through the pupil's enrolment, so an empty list means an empty list.
+     */
     yearFallback: boolean;
   }> {
     const { schoolId, academicId, allYears, q, status, sort, dir, page, pageSize } = params;
     const yearScoped = !allYears && academicId !== null;
 
     return this.withErrorHandling(async () => {
-      const first = await this.listDirectoryPage({
+      const result = await this.listDirectoryPage({
         schoolId,
         academicId,
         yearScoped,
@@ -135,24 +162,9 @@ export class ParentRepository extends BaseRepository {
         dir,
         page,
         pageSize,
+        classSections: params.classSections ?? null,
       });
-
-      if (yearScoped && first.total === 0) {
-        const fallback = await this.listDirectoryPage({
-          schoolId,
-          academicId,
-          yearScoped: false,
-          q,
-          status,
-          sort,
-          dir,
-          page,
-          pageSize,
-        });
-        return { ...fallback, yearFallback: true };
-      }
-
-      return { ...first, yearFallback: false };
+      return { ...result, yearFallback: false };
     }, "listDirectory");
   }
 
@@ -166,8 +178,9 @@ export class ParentRepository extends BaseRepository {
     dir: SortDir;
     page: number;
     pageSize: number;
+    classSections: { classId: number; sectionId: number }[] | null;
   }): Promise<{ rows: ParentDirectoryRow[]; total: number; stats: ParentStats }> {
-    const { schoolId, academicId, yearScoped, q, status, sort, dir, page, pageSize } = params;
+    const { schoolId, academicId, yearScoped, q, status, sort, dir, page, pageSize, classSections } = params;
     const nameExpr = sql<string>`COALESCE(${smParents.guardiansName}, ${smParents.fathersName}, ${smParents.mothersName})`;
     const phoneExpr = sql<string>`COALESCE(${smParents.guardiansMobile}, ${smParents.fathersMobile}, ${smParents.mothersMobile})`;
     const linkedExpr = sql<number>`(${smParents.userId} > 1 AND ${users.id} IS NOT NULL)`;
@@ -178,7 +191,6 @@ export class ParentRepository extends BaseRepository {
       .where(
         and(
           eq(smParents.schoolId, schoolId),
-          ...(yearScoped && academicId !== null ? [eq(smParents.academicId, academicId)] : []),
           isNotNull(smParents.guardiansEmail),
           ne(smParents.guardiansEmail, "")
         )
@@ -187,8 +199,69 @@ export class ParentRepository extends BaseRepository {
       .as("duplicate_emails");
 
     const conditions: SQL<unknown>[] = [eq(smParents.schoolId, schoolId)];
-    if (yearScoped && academicId !== null) {
-      conditions.push(eq(smParents.academicId, academicId));
+
+    /**
+     * Scope by where the pupils are, not by when the parent row was written.
+     *
+     * `sm_parents.academic_id` is stamped at creation and nothing maintains it — not promotion, not
+     * claiming, not the year rollover. A parent whose child is enrolled this year can still carry
+     * `academic_id` from the year they first registered, so filtering on it hid exactly the parents
+     * a rollover had just produced. A parent also has one row for all their children, so there is no
+     * single year it *could* track.
+     *
+     * The enrolment is the truth, so the parent list is derived from it.
+     */
+    /**
+     * A teacher whose class list is empty can see nobody. `or()` with no arguments is `undefined`
+     * in Drizzle — the condition silently vanished and matched the whole school, so this is stated
+     * as an impossible predicate rather than relying on the builder.
+     */
+    const noClasses = classSections !== null && classSections.length === 0;
+    const classCondition: SQL<unknown> | null =
+      classSections === null || classSections.length === 0
+        ? null
+        : (or(
+            ...classSections.map((option) =>
+              and(
+                eq(studentRecords.classId, option.classId),
+                eq(studentRecords.sectionId, option.sectionId)
+              )
+            )
+          ) as SQL<unknown>);
+
+    if (noClasses) {
+      conditions.push(sql`1 = 0`);
+    } else if (yearScoped && academicId !== null) {
+      const enrolledParentIds = this.db
+        .selectDistinct({ parentId: smStudents.parentId })
+        .from(studentRecords)
+        .innerJoin(smStudents, eq(smStudents.id, studentRecords.studentId))
+        .where(
+          and(
+            eq(studentRecords.academicId, academicId),
+            eq(studentRecords.isDefault, 1),
+            eq(studentRecords.activeStatus, 1),
+            ...(classCondition === null ? [] : [classCondition])
+          )
+        );
+      conditions.push(inArray(smParents.id, enrolledParentIds));
+    } else if (classCondition !== null) {
+      /**
+       * A teacher with no active year still must not see the school. Restricting to their classes
+       * across any year is the only scope available without one.
+       */
+      const visibleParentIds = this.db
+        .selectDistinct({ parentId: smStudents.parentId })
+        .from(studentRecords)
+        .innerJoin(smStudents, eq(smStudents.id, studentRecords.studentId))
+        .where(
+          and(
+            eq(studentRecords.isDefault, 1),
+            eq(studentRecords.activeStatus, 1),
+            classCondition
+          )
+        );
+      conditions.push(inArray(smParents.id, visibleParentIds));
     }
     if (q) {
       const pattern = `%${q}%`;
@@ -295,6 +368,30 @@ export class ParentRepository extends BaseRepository {
     }));
 
     return { rows, total, stats };
+  }
+
+  /**
+   * The guardian contact for one parent, school-scoped.
+   *
+   * Used to tell a real edit from a no-op: an unchanged Yahoo address must not block someone from
+   * correcting a phone number, while a *changed* one has to become Gmail.
+   */
+  async getContact(params: {
+    parentId: number;
+    schoolId: number;
+  }): Promise<{ email: string | null; mobile: string | null } | null> {
+    const { parentId, schoolId } = params;
+    return this.withErrorHandling(async () => {
+      const [row] = await this.db
+        .select({
+          email: smParents.guardiansEmail,
+          mobile: sql<string | null>`COALESCE(${smParents.guardiansMobile}, ${smParents.fathersMobile}, ${smParents.mothersMobile})`,
+        })
+        .from(smParents)
+        .where(and(eq(smParents.id, parentId), eq(smParents.schoolId, schoolId)))
+        .limit(1);
+      return row ?? null;
+    }, "getContact");
   }
 
   /**

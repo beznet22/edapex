@@ -38,7 +38,7 @@
   let { data }: { data: PageData } = $props();
 
   const tabs: PeopleTab[] = $derived(
-    data.canManage ? ["staff", "parents", "roster", "students"] : ["roster", "students"]
+    data.canManage ? ["staff", "parents", "roster", "students"] : ["roster", "students", "parents"]
   );
   /** The pool row currently being claimed, so its button can show progress and block re-taps. */
   let claimingStudentId = $state<number | null>(null);

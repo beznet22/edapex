@@ -69,7 +69,11 @@ function normalizeQuery(raw: string | null): string {
 }
 
 const TABS = ["staff", "parents", "roster", "students"] as const;
-const STAFF_TABS = ["roster", "students"] as const;
+/**
+ * What a teacher may open. `parents` is included because a teacher needs the contact for the
+ * children on their roster — the query, not the tab list, is what keeps it narrow.
+ */
+const STAFF_TABS = ["roster", "students", "parents"] as const;
 
 /**
  * Resolve the requested tab.
@@ -79,7 +83,8 @@ const STAFF_TABS = ["roster", "students"] as const;
  * redirect to preserve.
  *
  * A teacher may use **both** `roster` and `students`: claiming is their job, so gating the pool behind
- * `canManage` would hide the one tab they need. Staff and parents stay admin-only.
+ * `canManage` would hide the one tab they need. `parents` is theirs too, scoped by their roster.
+ * `staff` stays admin-only: there is no teacher-facing reason to browse colleagues.
  */
 export function resolveTab(raw: string | null, canManage: boolean): PeopleTab {
   const allowed = canManage ? TABS : STAFF_TABS;
@@ -129,7 +134,9 @@ export function parsePeopleParams(input: {
       page,
       pageSize,
       includeInactive: false,
-      allYears: searchParams.get("allYears") === "true",
+      // The header's year selector is the only year control. A second, per-tab toggle let the list
+      // silently span every year, which is how the wrong-year filter above went unnoticed.
+      allYears: false,
       classId: null,
       sectionId: null,
       onboarding,

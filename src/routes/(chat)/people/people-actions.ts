@@ -25,6 +25,18 @@ import type { AuthUser } from "$lib/types/auth-types";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/**
+ * Who may change a parent's phone number.
+ *
+ * Managers only. Anyone on the roster may fix an email — that is the delivery channel — but the
+ * phone is the number the school itself calls, so it is not a free-for-all.
+ */
+function canManageParentContact(user: AuthUser | null | undefined): boolean {
+  if (!user) return false;
+  if (user.isAdministrator === true) return true;
+  return user.designation === "admin" || user.designation === "it" || user.designation === "it_support";
+}
+
 function validatePartialIdentity(fields: {
   firstName: string;
   lastName: string;
@@ -151,7 +163,7 @@ export async function updateParentContactAction(
   user: AuthUser | null | undefined,
   form: FormData
 ): Promise<ActionResult> {
-  const context = await requireManager(user);
+  const context = await requireStaff(user);
   if (!context) return { ok: false, status: 403, error: "Not permitted" };
 
   const parentId = formNumber(form, "parentId");
@@ -163,8 +175,47 @@ export async function updateParentContactAction(
   });
   if (!validation.ok) return { ok: false, status: 400, error: validation.error };
 
+  /**
+   * A changed address must be Gmail.
+   *
+   * Google SMTP is what delivers results, and it will not deliver to Yahoo — which is the entire
+   * reason this page exists. Accepting another non-Gmail address would look like a fix and change
+   * nothing, so the write is refused rather than silently ineffective. An *unchanged* address is
+   * left alone: a parent copied from an older record may still be on Yahoo, and blocking the edit of
+   * their phone number until they also change their email would be a trap.
+   *
+   * Enforced here, not only in the dialog — a browser check is a convenience, not a rule.
+   */
+  const parentRepo = context.provider.getRepo(ParentRepository);
+  const existing = await parentRepo.getContact({ parentId, schoolId: context.schoolId });
+  if (!existing) {
+    return { ok: false, status: 404, error: "That parent is not in your school" };
+  }
+
+  const nextEmail = validation.value.guardianEmail;
+  const emailChanged =
+    (nextEmail ?? "").toLowerCase() !== (existing.email ?? "").toLowerCase();
+
+  if (emailChanged && nextEmail !== null && !nextEmail.toLowerCase().endsWith("@gmail.com")) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Results are delivered through Google SMTP, which cannot reach Yahoo. Enter a Gmail address.",
+    };
+  }
+
+  /**
+   * Teachers may correct an address for a parent they can already see; the phone number stays
+   * manager-only, because it is the number the school itself calls.
+   */
+  if (!canManageParentContact(user)) {
+    if ((validation.value.guardianMobile ?? "") !== (existing.mobile ?? "")) {
+      return { ok: false, status: 403, error: "Only an administrator can change a phone number" };
+    }
+  }
+
   try {
-    const result = await context.provider.getRepo(ParentRepository).updateContact({
+    const result = await parentRepo.updateContact({
       parentId,
       schoolId: context.schoolId,
       guardianEmail: validation.value.guardianEmail,

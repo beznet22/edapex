@@ -70,11 +70,22 @@ export async function loadPeoplePage(input: {
     staff = { ...directory, options };
   }
 
-  if (canManage && filters.tab === "parents") {
+  if (filters.tab === "parents") {
     const parentRepo = provider.getRepo(ParentRepository);
     parents = await parentRepo.listDirectory({
       schoolId,
       academicId,
+      /**
+       * Admins see the whole year. A teacher sees only the parents of pupils on their own roster —
+       * the same `allowedClasses` the roster tab is gated by, so the two tabs cannot disagree about
+       * what a teacher is responsible for.
+       */
+      classSections: canManage
+        ? null
+        : allowedClasses.map((option) => ({
+            classId: option.classId,
+            sectionId: option.sectionId,
+          })),
       allYears: filters.allYears,
       q: filters.q,
       status: filters.status,

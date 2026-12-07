@@ -20,6 +20,19 @@
   } = $props();
 
   let email = $state("");
+
+  /**
+   * A changed address has to be Gmail.
+   *
+   * This is only a hint — `updateParentContactAction` enforces it, because a browser check can be
+   * bypassed. Warning here means the person sees it before they submit rather than after.
+   */
+  const needsGmail = $derived.by(() => {
+    const next = email.trim().toLowerCase();
+    const current = (parent?.email ?? "").trim().toLowerCase();
+    if (next === "" || next === current) return false;
+    return !next.endsWith("@gmail.com");
+  });
   let mobile = $state("");
 
   $effect(() => {
@@ -79,10 +92,17 @@
       />
     </FormField>
 
-    <p class="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-      Clearing a field removes that contact detail. Duplicate emails are allowed and keep the
-      Duplicate badge.
-    </p>
+    {#if needsGmail}
+      <p class="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+        Results are delivered through Google SMTP, which cannot reach Yahoo. Change this to a Gmail
+        address.
+      </p>
+    {:else}
+      <p class="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+        A changed address must be Gmail — that is what results are delivered through. Clearing a
+        field removes that contact detail.
+      </p>
+    {/if}
   </form>
 
   {#snippet footer()}
