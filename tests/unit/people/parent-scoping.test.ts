@@ -11,6 +11,7 @@ import { getDatabase } from "$lib/server/db";
 import { createTenantContext } from "$lib/server/mastra/tenant-context";
 import { ScopedRepositoryProvider } from "$lib/server/mastra/scoped-repository";
 import { ParentRepository } from "$lib/server/repository/parent.repo";
+import { smAcademicYears } from "$lib/server/db/sms-schema";
 
 const base = {
   schoolId: 1,
@@ -31,15 +32,22 @@ async function repo(): Promise<ParentRepository> {
 }
 
 /** The active year, read live so a database reset does not invalidate the test. */
+/**
+ * The active year, read with the query builder.
+ *
+ * Raw `db.execute` resolves to a `[rows, fields]` tuple, and destructuring it as a row list silently
+ * yields `undefined` — which then interpolates into a query as an empty string.
+ */
 async function activeYearId(): Promise<number> {
   const db = await getDatabase();
   const { sql } = await import("drizzle-orm");
-  const rows = (await db.execute(
-    sql`SELECT id FROM sm_academic_years WHERE active_status = 1 LIMIT 1`
-  )) as unknown as { id: number }[];
-  const [year] = rows;
+  const [year] = await db
+    .select({ id: smAcademicYears.id })
+    .from(smAcademicYears)
+    .where(sql`${smAcademicYears.activeStatus} = 1`)
+    .limit(1);
   if (!year) throw new Error("Test needs an active academic year on dev");
-  return year.id;
+  return Number(year.id);
 }
 
 describe("parent directory scoping", () => {

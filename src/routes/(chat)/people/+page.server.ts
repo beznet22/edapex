@@ -13,8 +13,10 @@ import {
 } from "./people-actions";
 import {
   assignTeacherAction,
+  createClassAction,
   createOfferingsAction,
   deactivateAssignmentAction,
+  unassignTeacherAction,
   resolveConflictAction,
   selfAssignAction,
 } from "./people-assignment-actions";
@@ -119,6 +121,17 @@ export const actions: Actions = {
     if (!result.ok) return actionFailure(result);
     return { success: true };
   },
+  createClass: async ({ request, locals }) => {
+    const result = await createClassAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return {
+      success: true,
+      classId: result.classId,
+      className: result.className,
+      created: result.created,
+      sections: result.sections,
+    };
+  },
   createOfferings: async ({ request, locals }) => {
     const result = await createOfferingsAction(locals.user, await request.formData());
     if (!result.ok) return actionFailure(result);
@@ -138,6 +151,11 @@ export const actions: Actions = {
     const result = await resolveConflictAction(locals.user, await request.formData());
     if (!result.ok) return actionFailure(result);
     return { success: true, deactivated: result.deactivated ?? 0 };
+  },
+  unassignTeacher: async ({ request, locals }) => {
+    const result = await unassignTeacherAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true };
   },
   deactivateAssignment: async ({ request, locals }) => {
     const result = await deactivateAssignmentAction(locals.user, await request.formData());

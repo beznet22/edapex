@@ -8,11 +8,17 @@
     selected = [],
     isBusy = false,
     onselect,
+    onunassign,
+    unassigning = null,
   }: {
     offerings: OfferingRow[];
     selected?: number[];
     isBusy?: boolean;
     onselect: (offeringIds: number[]) => void;
+    /** Omitted when the viewer may not unassign. */
+    onunassign?: (offering: OfferingRow) => void;
+    /** The offering currently being cleared, for a per-row pending state. */
+    unassigning?: number | null;
   } = $props();
 
   function toggle(id: number): void {
@@ -68,6 +74,21 @@
               {offering.subjectName ?? `Subject ${offering.subjectId}`}
             </Label>
             <span class="shrink-0 text-xs text-muted-foreground">{teacherLabel(offering)}</span>
+            {#if onunassign && offering.teacherId !== null}
+              <!--
+                Unassigning keeps the class subject and clears the teacher, so the offering returns
+                to the pool of unclaimed subjects rather than disappearing. Deactivating the row
+                would delete the subject from the class instead.
+              -->
+              <button
+                type="button"
+                class="shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium text-destructive underline-offset-4 hover:underline disabled:opacity-50"
+                disabled={unassigning === offering.id}
+                onclick={() => onunassign?.(offering)}
+              >
+                {unassigning === offering.id ? "…" : "Unassign"}
+              </button>
+            {/if}
           </div>
         {/each}
       </div>

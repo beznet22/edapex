@@ -15,6 +15,14 @@ export {
   MAX_ASSIGNMENT_IDS,
 } from "./assignment-legacy.repo";
 
+/**
+ * Hard ceiling on sections per class.
+ *
+ * The dialog lets the admin choose 1–4, and this is the same limit re-checked server-side so a
+ * hand-crafted request cannot create E, F, G…  Four is the practical maximum the school uses.
+ */
+export const MAX_SECTIONS = 4;
+
 export class AssignmentRepository extends LegacyAssignmentRepository {
   async createOfferings(params: {
     schoolId: number;
@@ -97,6 +105,176 @@ export class AssignmentRepository extends LegacyAssignmentRepository {
         };
       });
     }, "createOfferings");
+  }
+
+  /**
+   * Create a class for a year, with one or more sections.
+   *
+   * Sections are **shared per year** (`sm_sections` holds `A`, `B`, `C` once each) and attached to
+   * classes through `sm_class_sections`, which is how the existing data is shaped. Creating a class
+   * therefore means: reuse or create the named section rows, then link this class to them.
+   *
+   * Idempotent by class name, matching `cloneStructure`: a second call with the same name returns
+   * the existing class instead of duplicating it, because a duplicate class in the same year makes
+   * every downstream roster and assignment ambiguous.
+   *
+   * `sectionCount` is capped at 4 (`A`–`D`) by the caller's dialog, and re-checked here.
+   */
+  async createClass(params: {
+    schoolId: number;
+    academicId: number;
+    className: string;
+    sectionCount: number;
+    actorId: number;
+  }): Promise<{
+    classId: number;
+    className: string;
+    created: boolean;
+    sections: { sectionId: number; sectionName: string }[];
+  }> {
+    const { schoolId, academicId, actorId } = params;
+
+    const className = params.className.trim().replace(/\s+/g, " ").slice(0, 200);
+    if (className.length === 0) {
+      throw new Error("Class name is required");
+    }
+    const sectionCount = Math.min(MAX_SECTIONS, Math.max(1, Math.trunc(params.sectionCount)));
+    const sectionNames = Array.from({ length: sectionCount }, (_, index) =>
+      String.fromCharCode("A".charCodeAt(0) + index)
+    );
+
+    return this.withErrorHandling(async () => {
+      return await this.db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select({ id: schema.smClasses.id, className: schema.smClasses.className })
+          .from(schema.smClasses)
+          .where(
+            and(
+              eq(schema.smClasses.schoolId, schoolId),
+              eq(schema.smClasses.academicId, academicId),
+              sql`UPPER(REPLACE(${schema.smClasses.className}, ' ', '')) = UPPER(REPLACE(${className}, ' ', ''))`
+            )
+          )
+          .limit(1);
+
+        if (existing) {
+          const linked = await tx
+            .select({
+              sectionId: schema.smSections.id,
+              sectionName: schema.smSections.sectionName,
+            })
+            .from(schema.smClassSections)
+            .innerJoin(schema.smSections, eq(schema.smSections.id, schema.smClassSections.sectionId))
+            .where(
+              and(
+                eq(schema.smClassSections.classId, existing.id),
+                eq(schema.smClassSections.academicId, academicId)
+              )
+            )
+            .orderBy(schema.smSections.sectionName);
+
+          return {
+            classId: existing.id,
+            className: existing.className,
+            created: false,
+            sections: linked.map((row) => ({
+              sectionId: row.sectionId,
+              sectionName: row.sectionName,
+            })),
+          };
+        }
+
+        const [insertedClass] = await tx
+          .insert(schema.smClasses)
+          .values({
+            className,
+            activeStatus: 1,
+            schoolId,
+            academicId,
+            createdBy: actorId,
+            updatedBy: actorId,
+          })
+          .$returningId();
+
+        const sections: { sectionId: number; sectionName: string }[] = [];
+        for (const sectionName of sectionNames) {
+          // Sections are per year and reused across classes, so look before creating.
+          const [existingSection] = await tx
+            .select({ id: schema.smSections.id })
+            .from(schema.smSections)
+            .where(
+              and(
+                eq(schema.smSections.schoolId, schoolId),
+                eq(schema.smSections.academicId, academicId),
+                sql`UPPER(${schema.smSections.sectionName}) = ${sectionName}`
+              )
+            )
+            .limit(1);
+
+          let sectionId: number;
+          if (existingSection) {
+            sectionId = existingSection.id;
+          } else {
+            const [insertedSection] = await tx
+              .insert(schema.smSections)
+              .values({
+                sectionName,
+                activeStatus: 1,
+                schoolId,
+                academicId,
+                createdBy: actorId,
+                updatedBy: actorId,
+              })
+              .$returningId();
+            sectionId = insertedSection.id;
+          }
+
+          await tx.insert(schema.smClassSections).values({
+            classId: insertedClass.id,
+            sectionId,
+            schoolId,
+            academicId,
+            activeStatus: 1,
+          });
+          sections.push({ sectionId, sectionName });
+        }
+
+        return { classId: insertedClass.id, className, created: true, sections };
+      });
+    }, "createClass");
+  }
+
+  /**
+   * Remove the teacher from a class subject, keeping the subject itself.
+   *
+   * Distinct from `deactivateAssignment`, and the distinction matters: deactivating sets
+   * `active_status = 0`, which **removes the subject from the class** — the offering disappears and
+   * every pupil in that class loses the subject. Unassigning clears `teacher_id` only, so the
+   * offering returns to "no teacher" and can be picked up again.
+   *
+   * `teacher_id` is nullable precisely so this state can exist.
+   */
+  async clearOfferingTeacher(params: {
+    offeringId: number;
+    schoolId: number;
+    academicId: number;
+    actorId: number;
+  }): Promise<{ cleared: boolean }> {
+    const { offeringId, schoolId, academicId, actorId } = params;
+    return this.withErrorHandling(async () => {
+      const [result] = await this.db
+        .update(schema.smAssignSubjects)
+        .set({ teacherId: null, updatedBy: actorId })
+        .where(
+          and(
+            eq(schema.smAssignSubjects.id, offeringId),
+            eq(schema.smAssignSubjects.schoolId, schoolId),
+            eq(schema.smAssignSubjects.academicId, academicId),
+            eq(schema.smAssignSubjects.activeStatus, 1)
+          )
+        );
+      return { cleared: Number(result?.affectedRows ?? 0) > 0 };
+    }, "clearOfferingTeacher");
   }
 
   async assignOfferingTeacher(params: {

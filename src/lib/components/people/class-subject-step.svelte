@@ -2,6 +2,9 @@
   import { Checkbox } from "$lib/components/ui/checkbox";
   import { Label } from "$lib/components/ui/label";
   import PeopleSelect from "./people-select.svelte";
+  import NewClassForm from "./new-class-form.svelte";
+  import { Button } from "$lib/components/ui/button";
+  import Plus from "@lucide/svelte/icons/plus";
   import type { ClassOption, SubjectOption } from "$lib/server/people/people-types";
 
   let {
@@ -11,6 +14,10 @@
     selectedSubjects = [],
     onclass,
     onsubject,
+    /** When provided, the step can create a new class inline. */
+    oncreateclass,
+    creating = false,
+    createError = null,
   }: {
     classes: ClassOption[];
     subjects: SubjectOption[];
@@ -18,7 +25,13 @@
     selectedSubjects?: number[];
     onclass: (option: ClassOption) => void;
     onsubject: (subjectIds: number[]) => void;
+    /** Omitted for a teacher — only a manager may add a class to the year. */
+    oncreateclass?: (payload: { className: string; sectionCount: number }) => void;
+    creating?: boolean;
+    createError?: string | null;
   } = $props();
+
+  let newClassOpen = $state(false);
 
   const value = $derived(selectedClass ? `${selectedClass.classId}:${selectedClass.sectionId}` : "");
 
@@ -49,7 +62,21 @@
 
 <div class="space-y-3">
   <div class="space-y-1">
-    <Label for="assignment-class" class="text-sm text-foreground">Class and section</Label>
+    <div class="flex items-center justify-between gap-2">
+      <Label for="assignment-class" class="text-sm text-foreground">Class and section</Label>
+      {#if oncreateclass}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          class="h-8 gap-1 px-2 text-xs"
+          onclick={() => (newClassOpen = !newClassOpen)}
+        >
+          <Plus class="size-3.5" />
+          New class
+        </Button>
+      {/if}
+    </div>
     <PeopleSelect
       id="assignment-class"
       ariaLabel="Class and section"
@@ -59,6 +86,15 @@
       onchange={handleClass}
     />
   </div>
+
+  {#if oncreateclass && newClassOpen}
+    <NewClassForm
+      open={newClassOpen}
+      pending={creating}
+      error={createError}
+      onsubmit={(payload) => oncreateclass?.(payload)}
+    />
+  {/if}
 
   <fieldset class="min-w-0">
     <legend class="text-sm font-medium text-foreground">Subjects</legend>

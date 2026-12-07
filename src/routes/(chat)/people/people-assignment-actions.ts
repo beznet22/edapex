@@ -1,4 +1,9 @@
-import { AssignmentRepository, AssignmentConflictError, AssignmentReplaceRequiredError } from "$lib/server/repository/assignment.repo";
+import {
+  AssignmentRepository,
+  AssignmentConflictError,
+  AssignmentReplaceRequiredError,
+  MAX_SECTIONS,
+} from "$lib/server/repository/assignment.repo";
 import { normalizeIds } from "$lib/server/repository/assignment-legacy.repo";
 import { canSelfAssign, isAdminOrIt } from "$lib/server/people/people-access";
 import { parseIdList } from "$lib/server/people/people-params";
@@ -13,6 +18,64 @@ import {
   type ActionResult,
 } from "./people-action-context";
 import type { AuthUser } from "$lib/types/auth-types";
+
+/**
+ * Create a class for the active year, with one to four sections.
+ *
+ * Admin-only: this changes the shape of the year for everyone, and the class list is what every
+ * roster, offering and claim is built on.
+ *
+ * The sections are named `A`, `B`, `C`, `D` in order — the admin chooses *how many*, not what they
+ * are called, so the names stay consistent with the rest of the year's data.
+ */
+export async function createClassAction(
+  user: AuthUser | null | undefined,
+  form: FormData
+): Promise<
+  ActionResult & {
+    classId?: number;
+    className?: string;
+    created?: boolean;
+    sections?: { sectionId: number; sectionName: string }[];
+  }
+> {
+  const context = await requireManager(user);
+  if (!context) return { ok: false, status: 403, error: "Not permitted" };
+
+  const className = (formString(form, "className") ?? "").trim();
+  if (className.length < 2) {
+    return { ok: false, status: 400, error: "Enter a class name" };
+  }
+
+  const sectionCount = Number(formString(form, "sectionCount") ?? "1");
+  if (!Number.isInteger(sectionCount) || sectionCount < 1 || sectionCount > MAX_SECTIONS) {
+    return { ok: false, status: 400, error: `Choose between 1 and ${MAX_SECTIONS} sections` };
+  }
+
+  const academicId = await resolveAcademicId(context.provider);
+  if (academicId === null) {
+    return { ok: false, status: 400, error: "No active academic year" };
+  }
+
+  try {
+    const result = await context.provider.getRepo(AssignmentRepository).createClass({
+      schoolId: context.schoolId,
+      academicId,
+      className,
+      sectionCount,
+      actorId: context.user.id,
+    });
+    return {
+      ok: true,
+      classId: result.classId,
+      className: result.className,
+      created: result.created,
+      sections: result.sections,
+    };
+  } catch {
+    return { ok: false, status: 500, error: "Could not create the class" };
+  }
+}
 
 export async function createOfferingsAction(
   user: AuthUser | null | undefined,
@@ -146,6 +209,43 @@ export async function resolveConflictAction(
     return { ok: true, deactivated: result.deactivated };
   } catch {
     return { ok: false, status: 500, error: "Could not resolve the conflict" };
+  }
+}
+
+/**
+ * Clear the teacher from a class subject, keeping the subject.
+ *
+ * **Not** `deactivateAssignment`, which sets `active_status = 0` and therefore removes the subject
+ * from the class entirely. "Unassign" means the offering goes back to having no teacher.
+ */
+export async function unassignTeacherAction(
+  user: AuthUser | null | undefined,
+  form: FormData
+): Promise<ActionResult> {
+  const context = await requireManager(user);
+  if (!context) return { ok: false, status: 403, error: "Not permitted" };
+
+  const offeringId = formNumber(form, "offeringId");
+  if (offeringId <= 0) return { ok: false, status: 400, error: "Select a class subject" };
+
+  const academicId = await resolveAcademicId(context.provider);
+  if (academicId === null) {
+    return { ok: false, status: 400, error: "No active academic year" };
+  }
+
+  try {
+    const result = await context.provider.getRepo(AssignmentRepository).clearOfferingTeacher({
+      offeringId,
+      schoolId: context.schoolId,
+      academicId,
+      actorId: context.user.id,
+    });
+    if (!result.cleared) {
+      return { ok: false, status: 400, error: "That class subject has no teacher to remove" };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, status: 500, error: "Could not unassign the teacher" };
   }
 }
 

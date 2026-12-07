@@ -55,6 +55,9 @@
   let selectedOfferings = $state<number[]>([]);
   let teacherId = $state<number>(0);
   let replace = $state(false);
+  let creatingClass = $state(false);
+  let createClassError = $state<string | null>(null);
+  let unassigningId = $state<number | null>(null);
 
   async function loadConfig(): Promise<void> {
     loading = true;
@@ -137,6 +140,38 @@
     }
   }
 
+  /**
+   * Create a class, then reload the configuration and select it.
+   *
+   * The config fetch is what repopulates the class dropdown; selecting the new class immediately is
+   * the behaviour the admin expects, since they just made it to add subjects to it.
+   */
+  async function createClass(payload: { className: string; sectionCount: number }): Promise<void> {
+    creatingClass = true;
+    createClassError = null;
+    try {
+      const form = new FormData();
+      form.set("className", payload.className);
+      form.set("sectionCount", String(payload.sectionCount));
+      const reply = await submitPeopleAction("?/createClass", form);
+      if (reply.kind !== "success") {
+        createClassError = reply.error;
+        return;
+      }
+      const classId = numberField(reply.data, "classId");
+      const created = reply.data.created === true;
+      toast.success(created ? `${payload.className} created` : `${payload.className} already exists`);
+
+      await loadConfig();
+      const match = config?.classes.find((option) => option.classId === classId);
+      if (match) await selectClass(match);
+    } catch {
+      createClassError = "Could not create the class";
+    } finally {
+      creatingClass = false;
+    }
+  }
+
   async function createOfferings(): Promise<void> {
     if (!selectedClass) return;
     const result = await post("?/createOfferings", {
@@ -150,6 +185,35 @@
     );
     await selectClass(selectedClass);
     step = "teacher";
+  }
+
+  /**
+   * Clear a teacher from one class subject.
+   *
+   * The offering survives — this is not a delete. See `clearOfferingTeacher`: deactivating would
+   * remove the subject from the class, which is a different intent.
+   */
+  async function unassignTeacher(offering: OfferingRow): Promise<void> {
+    unassigningId = offering.id;
+    error = null;
+    try {
+      const form = new FormData();
+      form.set("offeringId", String(offering.id));
+      const reply = await submitPeopleAction("?/unassignTeacher", form);
+      if (reply.kind !== "success") {
+        error = reply.error;
+        return;
+      }
+      await invalidateAll();
+      toast.success(
+        `Unassigned ${offering.subjectName ?? "subject"} from ${offering.teacherName ?? "the teacher"}`
+      );
+      if (selectedClass) await selectClass(selectedClass);
+    } catch {
+      error = "Could not unassign the teacher";
+    } finally {
+      unassigningId = null;
+    }
   }
 
   async function assignTeacher(): Promise<void> {
@@ -235,6 +299,9 @@
         selectedSubjects={selectedSubjects}
         onclass={selectClass}
         onsubject={(ids) => (selectedSubjects = ids)}
+        oncreateclass={(payload) => void createClass(payload)}
+        creating={creatingClass}
+        createError={createClassError}
       />
 
     {:else if step === "teacher"}
@@ -243,6 +310,8 @@
         isBusy={offeringsBusy}
         selected={selectedOfferings}
         onselect={(ids) => (selectedOfferings = ids)}
+        onunassign={(offering) => void unassignTeacher(offering)}
+        unassigning={unassigningId}
       />
       <div class="grid gap-2 sm:grid-cols-2">
         <FormField label="Teacher" for="assignment-teacher">
