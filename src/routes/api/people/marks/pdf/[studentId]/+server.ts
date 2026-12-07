@@ -16,10 +16,17 @@ import ResultTemplate from "$lib/components/template/ResultTemplate.svelte";
  * *view* of committed data, so generating it must never mutate anything. Committing or publishing
  * remains the only way to change a row.
  */
-export const GET: RequestHandler = async ({ url, locals }) =>
+export const GET: RequestHandler = async ({ params, url, locals }) =>
   guard(async () => {
   const context = await resolveScanRequest({ user: locals.user, url });
-  const studentId = requireNumber(url.searchParams.get("student"), "student");
+  /**
+   * The pupil is the **path** segment — this route is `/api/people/marks/pdf/[studentId]`.
+   *
+   * It used to read `?student=`, which this URL never carries, so every request threw
+   * `Invalid student` with a 400. The sheet then handed that JSON body to PDFium, which reported
+   * `FPDF_LoadMemDocument failed` — an opaque way to say "the endpoint rejected the call".
+   */
+  const studentId = requireNumber(params.studentId ?? null, "student");
   const examTypeId = requireNumber(url.searchParams.get("exam"), "exam");
 
   await assertScanScope({
@@ -57,7 +64,6 @@ export const GET: RequestHandler = async ({ url, locals }) =>
   const result = await generate({
     htmlContent: html,
     fileName: `result_${studentId}_${examTypeId}`,
-    returnPath: false,
   });
 
   if (!result.success || !result.pdfBuffer) {

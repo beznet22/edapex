@@ -1,5 +1,5 @@
 import { writeFile, mkdir, readdir, rm, stat } from "fs/promises";
-import { readFileSync, existsSync, readdirSync } from "fs";
+import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 import { execFile } from "child_process";
 import { promisify } from "util";
@@ -7,31 +7,50 @@ import { randomUUID } from "crypto";
 
 const execFileAsync = promisify(execFile);
 
-// Resolve filesystem paths relative to process.cwd() so the helper works
-// regardless of build depth (src/ in dev vs build/server/chunks/ in prod).
+/**
+ * On-demand PDF generation. **Stateless: nothing survives the call.**
+ *
+ * A request writes HTML, runs the renderer, reads the PDF back and deletes the directory — all
+ * inside a `finally`, so a throw cannot leave one behind. The scratch directory is only ever a
+ * hand-off between this process and `bin/html2pdf`, which takes a file path and has no stdin
+ * (`html2pdf --help`: `Usage: html2pdf [OPTIONS] <INPUT>`).
+ *
+ * ## Why the scratch is not in `/dev/shm`
+ *
+ * tmpfs would keep the bytes off the disk entirely. Measured on the staging container it is not
+ * worth the memory: `/dev/shm` averaged 45 ms per render and `./temp` averaged 45 ms — the binary is
+ * bound by the render engine, not by two small writes (7 KB in, 41 KB out). Memory is more precious
+ * than disk here, so the guarantee comes from the `finally` rather than from where the bytes live.
+ *
+ * ## The leak this replaced
+ *
+ * `returnPath: true` handed the caller a path and deliberately skipped cleanup, so
+ * `assessment-publisher.service.ts` left one uniquely-named PDF on disk per publish, forever. The
+ * option is gone — every caller gets a buffer and attaches that to the mail.
+ *
+ * The sweep is the second line of defence: a process killed between write and delete leaves a
+ * directory nothing would otherwise remove. It runs on **every** call now, not once per process —
+ * the module-level latch meant a container that restarted more often than the TTL never swept.
+ */
 const html2pdfPath = join(process.cwd(), "bin", "html2pdf");
 const baseTempDir = join(process.cwd(), "temp");
 const TEMP_DIR_TTL_MS = 60 * 60 * 1000;
-let sweepPerformed = false;
 
 interface GenerationResult {
   success: boolean;
   pdfBuffer?: Buffer;
-  filePath?: string;
   error?: string;
 }
 
 /**
- * Lazy, idempotent TTL sweep: removes `temp/<uuid>/` directories older than 1
- * hour on first invocation. Subsequent calls within the same process are no-ops.
+ * Removes `temp/<uuid>/` directories left by a process that died before its own cleanup. Best
+ * effort — a sweep failure must never fail a render.
  */
 async function sweepStaleTempDirs(): Promise<void> {
-  if (sweepPerformed) return;
-  sweepPerformed = true;
   if (!existsSync(baseTempDir)) return;
+  const now = Date.now();
   try {
     const entries = await readdir(baseTempDir, { withFileTypes: true });
-    const now = Date.now();
     await Promise.all(
       entries
         .filter((entry) => entry.isDirectory())
@@ -43,89 +62,63 @@ async function sweepStaleTempDirs(): Promise<void> {
               await rm(dirPath, { recursive: true, force: true });
             }
           } catch {
-            // best-effort cleanup; ignore individual failures
+            // best-effort; ignore individual failures
           }
-        }),
+        })
     );
   } catch {
-    // best-effort cleanup; ignore sweep failures
+    // best-effort; ignore sweep failures
   }
 }
 
-/**
- * Helper function to clean up an entire temporary directory.
- * @param dirPath - Path to the directory to be removed
- */
+/** Removes a scratch directory. Exported for callers that manage their own. */
 export async function cleanup(dirPath: string) {
-  if (existsSync(dirPath)) {
-    try {
-      await rm(dirPath, { recursive: true, force: true }); // This will remove the entire directory and its contents
-      console.log(`Cleaned up directory ${dirPath}`);
-    } catch (err) {
-      console.error(`Failed to clean up directory ${dirPath}:`, err);
-    }
+  try {
+    await rm(dirPath, { recursive: true, force: true });
+  } catch (err) {
+    console.error(`Failed to clean up directory ${dirPath}:`, err);
   }
 }
 
 /**
- * Generate PDF from HTML content using the html2pdf binary.
+ * Generate a PDF from HTML. Always returns a buffer; the caller never sees a path.
  *
  * @param params.htmlContent - The HTML string to render
- * @param params.fileName - The base name for temp files (without extension)
- * @param params.returnPath - If true, returns the absolute path to the PDF instead of the buffer
- * @returns GenerationResult with either pdfBuffer / filePath on success, or error on failure
+ * @param params.fileName - Base name for the scratch files (without extension)
  */
 export async function generate(params: {
   htmlContent: string;
   fileName: string;
-  returnPath?: boolean;
 }): Promise<GenerationResult> {
-  const { htmlContent, fileName, returnPath = false } = params;
+  const { htmlContent, fileName } = params;
 
-  // Validate inputs
   if (!htmlContent || typeof htmlContent !== "string") {
-    return {
-      success: false,
-      error: "Invalid HTML content provided",
-    };
+    return { success: false, error: "Invalid HTML content provided" };
   }
-
   if (!fileName || typeof fileName !== "string") {
-    return {
-      success: false,
-      error: "Invalid file name provided",
-    };
+    return { success: false, error: "Invalid file name provided" };
+  }
+  if (!existsSync(html2pdfPath)) {
+    return { success: false, error: `html2pdf binary not found at: ${html2pdfPath}` };
   }
 
-  // Create unique temp directory using a random UUID to prevent race conditions
   await sweepStaleTempDirs();
+
   const uniqueTempDir = join(baseTempDir, randomUUID());
+  // Sanitized to prevent path traversal and argument injection.
+  const sanitizedFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const tempHtmlFile = join(uniqueTempDir, `${sanitizedFileName}.html`);
+  const tempPdfFile = join(uniqueTempDir, `${sanitizedFileName}.pdf`);
 
   try {
-    if (!existsSync(html2pdfPath)) {
-      return {
-        success: false,
-        error: "html2pdf binary not found at: " + html2pdfPath,
-      };
-    }
-
-    if (!existsSync(uniqueTempDir)) {
-      await mkdir(uniqueTempDir, { recursive: true, mode: 0o755 });
-    }
-
-    // Sanitize fileName to prevent command injection
-    const sanitizedFileName = fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const tempHtmlFile = join(uniqueTempDir, `${sanitizedFileName}.html`);
+    await mkdir(uniqueTempDir, { recursive: true, mode: 0o755 });
     await writeFile(tempHtmlFile, htmlContent, "utf-8");
 
-    const tempPdfFile = join(uniqueTempDir, `${sanitizedFileName}.pdf`);
     // Flags accepted by the deployed bin/html2pdf (verified via --help):
-    //   --page-size A4                      A4, A3, A5, Letter, Legal, Tabloid,
-    //                                       or custom like '210mmx297mm'
-    //   --page-margin "4mm 2mm 2mm 2mm"     1/2/4 values; binary accepts mm directly
-    //                                       (--page-margin singular — the binary does
-    //                                       NOT accept --margins or --scale or --background)
-    //   -o <PATH>                           output path; defaults to <input>.pdf alongside input
+    //   --page-size A4                  A4, A3, A5, Letter, Legal, Tabloid, or '210mmx297mm'
+    //   --page-margin "4mm 2mm 2mm 2mm" 1/2/4 values, in mm
+    //   -o <PATH>                       output path; defaults to <input>.pdf alongside the input
+    // The binary accepts neither --margins, --scale nor --background.
     const commandArgs = [
       "--page-size", "A4",
       "--page-margin", "4mm 2mm 2mm 2mm",
@@ -133,44 +126,22 @@ export async function generate(params: {
       tempHtmlFile,
     ];
 
-    let lastStderr = "";
+    let stderrText = "";
     try {
       const { stderr } = await execFileAsync(html2pdfPath, commandArgs, {
         shell: false,
         timeout: 30_000,
         maxBuffer: 64 * 1024 * 1024,
       });
-      lastStderr = Buffer.isBuffer(stderr) ? stderr.toString("utf-8") : stderr;
-
-      if (existsSync(tempPdfFile)) {
-        if (returnPath) {
-          // Do NOT clean up directory — caller needs the file path
-          return { success: true, filePath: tempPdfFile };
-        }
-        const pdfBuffer = readFileSync(tempPdfFile);
-        await cleanup(uniqueTempDir);
-        return { success: true, pdfBuffer };
-      }
-
-      await cleanup(uniqueTempDir);
-      return {
-        success: false,
-        error: lastStderr
-          ? `html2pdf produced no output. stderr: ${lastStderr.trim()}`
-          : `html2pdf produced no output (no stderr captured).`,
-      };
+      stderrText = Buffer.isBuffer(stderr) ? stderr.toString("utf-8") : String(stderr ?? "");
     } catch (execError: unknown) {
-      await cleanup(uniqueTempDir);
       const stderr =
         typeof execError === "object" && execError !== null && "stderr" in execError
           ? Buffer.isBuffer((execError as { stderr?: unknown }).stderr)
             ? ((execError as { stderr: Buffer }).stderr.toString("utf-8"))
-            : typeof (execError as { stderr?: unknown }).stderr === "string"
-              ? ((execError as { stderr: string }).stderr)
-              : ""
+            : String((execError as { stderr?: unknown }).stderr ?? "")
           : "";
-      const message =
-        execError instanceof Error ? execError.message : String(execError);
+      const message = execError instanceof Error ? execError.message : String(execError);
       return {
         success: false,
         error: stderr
@@ -178,18 +149,22 @@ export async function generate(params: {
           : `html2pdf execution failed: ${message}`,
       };
     }
-  } catch (error: unknown) {
-    try {
-      if (existsSync(uniqueTempDir)) {
-        await cleanup(uniqueTempDir);
-      }
-    } catch (cleanupError) {
-      console.error("Error during cleanup in catch block:", cleanupError);
+
+    if (!existsSync(tempPdfFile)) {
+      return {
+        success: false,
+        error: stderrText
+          ? `html2pdf produced no output. stderr: ${stderrText.trim()}`
+          : "html2pdf produced no output (no stderr captured).",
+      };
     }
+
+    return { success: true, pdfBuffer: readFileSync(tempPdfFile) };
+  } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    return {
-      success: false,
-      error: `Generation failed: ${message}`,
-    };
+    return { success: false, error: `Generation failed: ${message}` };
+  } finally {
+    // Unconditional: every return above leaves nothing behind.
+    await cleanup(uniqueTempDir);
   }
 }

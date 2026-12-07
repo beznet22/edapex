@@ -50,9 +50,101 @@
 
   const engine = usePdfiumEngine({ wasmUrl: WASM_URL, worker: false });
 
+  /**
+   * The document is fetched here first, before the engine sees it.
+   *
+   * PDFium reports a bare `FPDF_LoadMemDocument failed` for any bytes it cannot parse, so handing it
+   * an endpoint response directly turns every server-side fault into the same opaque message. The
+   * endpoint answers `{"error": "…"}` with a 403 or 500 when a report cannot be produced, and that
+   * JSON was reaching PDFium as if it were a PDF.
+   *
+   * Pre-fetching converts all of that into the actual status and message. The bytes are then handed
+   * to the engine as a blob, so there is no second request.
+   */
+  type Source = {
+    loading: boolean;
+    url: string | null;
+    error: string | null;
+  };
+
+  let source = $state<Source>({ loading: false, url: null, error: null });
+
+  $effect(() => {
+    const requested = url;
+    if (!requested) {
+      source = { loading: false, url: null, error: null };
+      return;
+    }
+
+    let cancelled = false;
+    source = { loading: true, url: null, error: null };
+
+    void (async () => {
+      try {
+        const response = await fetch(requested, { headers: { accept: "application/pdf" } });
+        if (cancelled) return;
+
+        if (!response.ok) {
+          // The route returns JSON on failure; surface its message rather than a parse error.
+          const detail = await response
+            .clone()
+            .json()
+            .then((body: unknown) =>
+              typeof body === "object" && body !== null && "error" in body
+                ? String((body as { error: unknown }).error)
+                : ""
+            )
+            .catch(() => "");
+          source = {
+            loading: false,
+            url: null,
+            error: detail || `The server returned ${response.status}`,
+          };
+          return;
+        }
+
+        const contentType = response.headers.get("content-type") ?? "";
+        if (!contentType.includes("application/pdf")) {
+          source = {
+            loading: false,
+            url: null,
+            error: `The server did not return a PDF (got ${contentType || "no content type"})`,
+          };
+          return;
+        }
+
+        /**
+         * A `blob:` URL keeps the engine's own fetch away from the session cookie, the redirect
+         * handling and any auth middleware — the bytes are already here.
+         */
+        const blob = await response.blob();
+        if (cancelled) return;
+        source = { loading: false, url: URL.createObjectURL(blob), error: null };
+      } catch (cause) {
+        if (cancelled) return;
+        source = {
+          loading: false,
+          url: null,
+          error: cause instanceof Error ? cause.message : "The result sheet could not be fetched",
+        };
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  /** Release the blob when it is replaced or the component goes away. */
+  $effect(() => {
+    const current = source.url;
+    if (!current || !current.startsWith("blob:")) return;
+    return () => URL.revokeObjectURL(current);
+  });
+
   const plugins = $derived([
     createPluginRegistration(DocumentManagerPluginPackage, {
-      initialDocuments: url ? [{ url }] : [],
+      initialDocuments: source.url ? [{ url: source.url }] : [],
     }),
     createPluginRegistration(ViewportPluginPackage),
     createPluginRegistration(ScrollPluginPackage),
@@ -60,7 +152,13 @@
   ]);
 </script>
 
-{#if engine.error}
+{#if source.error}
+  <div class="flex h-full items-center justify-center p-6 text-center">
+    <Alert variant="destructive">
+      <AlertDescription>The result sheet could not be loaded: {source.error}</AlertDescription>
+    </Alert>
+  </div>
+{:else if engine.error}
   <div class="flex h-full items-center justify-center p-6 text-center">
     <Alert variant="destructive">
       <AlertDescription>

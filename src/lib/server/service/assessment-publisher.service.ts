@@ -170,7 +170,11 @@ export class AssessmentPublisherService {
       to: string;
       subject: string;
       html: string;
-      attachments: Array<{ filename: string; path: string; cid?: string }>;
+      /**
+       * `content` rather than `path`: the generator no longer writes anything that outlives the call,
+       * so the PDF arrives as a buffer. A path attachment was the leak — nothing deleted it.
+       */
+      attachments: Array<{ filename: string; content: Buffer; cid?: string }>;
       studentId: number;
       studentName: string;
     }> = [];
@@ -215,13 +219,9 @@ export class AssessmentPublisherService {
         let html = pageToHtml(body, head);
         const fileName = `res_${student.fullName}_a${student.adminNo}_e${examId}_${Date.now()}`;
 
-        const pdfResult = await generate({ htmlContent: html, fileName, returnPath: true });
-        if (!pdfResult.success) {
+        const pdfResult = await generate({ htmlContent: html, fileName });
+        if (!pdfResult.success || !pdfResult.pdfBuffer) {
           processingErrors.push(`Student ${studentId}: ${pdfResult.error || "Failed to generate PDF"}`);
-          return null;
-        }
-        if (!pdfResult.filePath) {
-          processingErrors.push(`Student ${studentId}: PDF path is missing`);
           return null;
         }
 
@@ -254,8 +254,12 @@ export class AssessmentPublisherService {
           subject: reportSettings.resultEmailSubject,
           html,
           attachments: [
-            { filename: `${student.fullName}_result.pdf`, path: pdfResult.filePath },
-            { filename: "logo.png", path: absoluteLogoPath, cid: "schoolLogo" },
+            { filename: `${student.fullName}_result.pdf`, content: pdfResult.pdfBuffer },
+            {
+              filename: "logo.png",
+              content: fs.readFileSync(absoluteLogoPath) as Buffer,
+              cid: "schoolLogo",
+            },
           ],
           studentId: student.id,
           studentName: student.fullName,
@@ -269,7 +273,7 @@ export class AssessmentPublisherService {
     for (let i = 0; i < studentIds.length; i += CONCURRENCY_LIMIT) {
       const chunk = studentIds.slice(i, i + CONCURRENCY_LIMIT);
       const results = await Promise.all(chunk.map((id) => processStudent(id)));
-      messages.push(...(results.filter((m): m is (typeof messages)[number] => m !== null)));
+      messages.push(...results.filter((m) => m !== null));
     }
 
     if (messages.length === 0) {
