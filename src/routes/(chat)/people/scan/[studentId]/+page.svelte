@@ -385,8 +385,17 @@
         break;
       }
 
-      if (payload.marksheet) {
-        reviewMarksheet = payload.marksheet;
+      /**
+       * A `draft` is terminal whether or not it carries a marksheet.
+       *
+       * `marksheet` is null when composition rejected the extraction — an unmatched subject, a
+       * column that belongs to another class's scheme. That is a finished, reviewable state: the
+       * teacher needs to see the errors and fix the rows. Waiting for a non-null marksheet spun
+       * here for the full 100 s and then reported a timeout for a draft that had been ready the
+       * whole time.
+       */
+      if (payload.status === "draft") {
+        reviewMarksheet = payload.marksheet ?? null;
         reviewWarnings = payload.warnings ?? [];
         reviewErrors = payload.errors ?? [];
         reviewImageUrl = payload.imageUrl ?? null;

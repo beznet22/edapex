@@ -17,6 +17,13 @@
  * - **The header row is not a subject.** `H/W CA PSYCHO ORAL EXAM` sits above the subject column and
  *   was being read as data on some attempts.
  * - **Column count is enforced downstream**, so say the count out loud rather than only implying it.
+ *
+ * v3 addition, from a live staging failure:
+ *
+ * - **Slash-bearing column titles are read inconsistently.** The database holds both `HW` and `H/W`
+ *   for the same column (accumulated across years by different admins), and the model would return
+ *   `HW` on one page and `H/W` on the next. Matching now normalises punctuation, so both spellings
+ *   resolve; the prompt still asks for the printed form, because the paper is the evidence.
  */
 export const EXTRACTION_PROMPT = [
   "You are reading a photographed handwritten learner assessment log book (a school marks sheet).",
@@ -27,6 +34,8 @@ export const EXTRACTION_PROMPT = [
   "1. `columnTitles` — read the printed mark column headers left to right and return every one, in page order.",
   "   These are short all-caps labels such as MTA, H/W, CA, PSYCHO, ORAL, EXAM. The subject column",
   "   header (e.g. 'SUBJECT CODE') is NOT a mark column — do not include it.",
+  "   Copy a header containing a slash **with its slash** (`H/W`, not `HW`). Never split one header",
+  "   into two columns, and never merge two headers into one.",
   "",
   "2. `records` — one entry per subject row, top to bottom. For each row, `marks` must contain exactly",
   "   one entry per column in `columnTitles`, in the same order. If there are 5 columns, every row has",
@@ -64,6 +73,7 @@ export const EXTRACTION_PROMPT = [
 
 /**
  * Bumped when the wording changes, so a stored envelope can be told apart from one produced by a
- * prompt that had a known defect. v1 dropped slashes from compound subject codes.
+ * prompt that had a known defect. v1 dropped slashes from compound subject codes; v2 read `H/W`
+ * and `HW` inconsistently across pages.
  */
-export const EXTRACTION_PROMPT_VERSION = 2;
+export const EXTRACTION_PROMPT_VERSION = 3;

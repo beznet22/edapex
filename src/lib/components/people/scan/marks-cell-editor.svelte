@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Input } from "$lib/components/ui/input";
+  import { untrack } from "svelte";
   import { cn } from "$lib/utils/shadcn.js";
 
   /**
@@ -33,11 +34,25 @@
 
   let raw = $state("");
 
-  // Resync only when the incoming value parses differently, so a teacher mid-keystroke is never
-  // overwritten by the prop round-trip.
+  /**
+   * Resync when the *prop* changes — and only then.
+   *
+   * This used to read `raw` inside the effect, which made `raw` a dependency: every keystroke
+   * re-ran the effect while `value` still held the previous number, so it compared the new digit
+   * against the stale prop and wrote the old value straight back. The cells looked populated and
+   * completely ignored typing.
+   *
+   * `untrack` keeps the comparison without subscribing to it. Empty and `0` are treated as equal so
+   * clearing a cell stays cleared instead of snapping to "0" under the caret.
+   */
   $effect(() => {
-    const incoming = String(value);
-    if (Number(raw === "" ? NaN : raw) !== Number(incoming)) raw = incoming;
+    const incoming = Number(value);
+    untrack(() => {
+      const current = raw === "" ? 0 : Number(raw);
+      if (!Number.isFinite(current) || current !== incoming) {
+        raw = raw === "" && incoming === 0 ? "" : String(value);
+      }
+    });
   });
 
   const overMax = $derived(raw.trim() !== "" && Number(raw) > max);

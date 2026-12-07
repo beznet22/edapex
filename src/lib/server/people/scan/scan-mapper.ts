@@ -63,6 +63,19 @@ export interface ComposeOutput {
  * `EXAM_MARK_MAXIMUMS[category]`. The doc's `CA > 40` rule is wrong: CA is 10 for
  * LOWERBASIC/MIDDLEBASIC, 30 for NURSERY, and GRADEK splits it into CA1/CA2 at 20 each.
  */
+/**
+ * One canonical form for a mark column title.
+ *
+ * `sm_exam_setups` holds **both** `HW` and `H/W` for the same column — accumulated across years by
+ * different admins — and the model reads whichever the page prints. Comparing raw strings meant a
+ * paper printed `H/W` silently lost that column against a canonical `HW` (and vice versa), which
+ * showed up as "expected column not found" plus a zeroed mark.
+ *
+ * Stripping non-alphanumerics makes both spellings agree. The same rule is used for subject codes
+ * (`normaliseSubjectCode`), so columns and subjects behave consistently.
+ */
+const normaliseTitle = (title: string): string => title.toUpperCase().replace(/[^A-Z0-9]/g, "");
+
 export function composeRecords(input: ComposeInput): ComposeOutput {
   const { extraction, category, assignedSubjects, studentId, examTypeId } = input;
   const warnings: string[] = [];
@@ -72,7 +85,15 @@ export function composeRecords(input: ComposeInput): ComposeOutput {
   const allowedTitles = TITLES_BY_CATEGORY[category];
   const categoriesMax = EXAM_MARK_MAXIMUMS[category] ?? {};
 
+  /**
+   * Normalised once, then compared by key everywhere below.
+   *
+   * `pageTitles` keeps the paper's own spelling for display; `pageTitleKeys` is what matching uses,
+   * so `H/W` on the page and `HW` in the schema are the same column.
+   */
   const pageTitles = extraction.columnTitles.map((column) => column.title.toUpperCase());
+  const pageTitleKeys = pageTitles.map(normaliseTitle);
+  const allowedTitleKeys = allowedTitles.map(normaliseTitle);
 
   /**
    * `sm_exam_setups` accumulates titles across years and categories: for a LOWERBASIC class in
@@ -81,15 +102,16 @@ export function composeRecords(input: ComposeInput): ComposeOutput {
    * allows, so `titles` is the **category's canonical order** filtered to what the paper
    * actually shows — never the raw exam-setup list.
    */
-  const titles = allowedTitles.filter((title) => pageTitles.includes(title));
-  const paperOnly = pageTitles.filter((title) => !allowedTitles.includes(title));
-  const setupTitles = input.examTitles?.map((title) => title.toUpperCase()) ?? [];
+  const titles = allowedTitles.filter((title) => pageTitleKeys.includes(normaliseTitle(title)));
+  const paperOnly = pageTitles.filter((title) => !allowedTitleKeys.includes(normaliseTitle(title)));
+  const setupTitleKeys = (input.examTitles ?? []).map(normaliseTitle);
 
   for (const title of paperOnly) {
     warnings.push(`Column "${title}" is not part of the ${category} mark scheme`);
   }
   for (const title of allowedTitles) {
-    if (!pageTitles.includes(title) && setupTitles.includes(title)) {
+    const key = normaliseTitle(title);
+    if (!pageTitleKeys.includes(key) && setupTitleKeys.includes(key)) {
       warnings.push(`Expected column "${title}" was not found on the page`);
     }
   }
@@ -97,8 +119,9 @@ export function composeRecords(input: ComposeInput): ComposeOutput {
     errors.push(`The page has no columns from the ${category} mark scheme`);
   }
 
+  // Keyed by the canonical form, so a lookup for `HW` finds a page printed `H/W`.
   const byColumnIndex = new Map<string, number>();
-  pageTitles.forEach((title, index) => byColumnIndex.set(title, index));
+  pageTitleKeys.forEach((key, index) => byColumnIndex.set(key, index));
 
   const records: MarksRecord[] = [];
   const seen = new Set<number>();
@@ -116,7 +139,8 @@ export function composeRecords(input: ComposeInput): ComposeOutput {
 
     const marks: number[] = [];
     for (const title of titles) {
-      const index = byColumnIndex.get(title);
+      // Canonical key: the page may print `H/W` where the schema says `HW`.
+      const index = byColumnIndex.get(normaliseTitle(title));
       const value = index === undefined ? null : row.marks[index] ?? null;
       marks.push(value ?? 0);
 
@@ -379,6 +403,15 @@ export type ComposedMarksheet =
       warnings: string[];
       errors: string[];
       lowConfidence: string[];
+      /**
+       * The assembled rows, even though they did not validate.
+       *
+       * Composition fails on things a teacher can fix — an unmatched subject code, a column from
+       * another class's scheme. Discarding the rows left the review grid with nothing to show, so
+       * the only recovery was a re-scan that would fail the same way. This is the work in progress:
+       * not a valid `Marksheet`, but editable, and the errors say what is wrong.
+       */
+      draftMarksheet: Marksheet | null;
       paperIdentity: { fullName: string; admissionNo: number; className: string };
       identity: { level: "match" | "uncertain" | "mismatch"; similarity: number };
     };
@@ -427,6 +460,7 @@ export async function composeMarksheet(
       warnings: built.warnings,
       errors: built.errors,
       lowConfidence: built.lowConfidence,
+      draftMarksheet: built.marksheet,
       paperIdentity,
       identity: { level: identity.level, similarity: identity.similarity },
     };
@@ -445,6 +479,7 @@ export async function composeMarksheet(
       warnings: built.warnings,
       errors: [...built.errors, detail],
       lowConfidence: built.lowConfidence,
+      draftMarksheet: built.marksheet,
       paperIdentity,
       identity: { level: identity.level, similarity: identity.similarity },
     };
