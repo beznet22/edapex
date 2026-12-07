@@ -11,6 +11,8 @@
  * know work is held locally until the app is open and online again.
  */
 
+import { scanLog } from "./scan-log";
+
 const DB_NAME = "edapex-scan-queue";
 const DB_VERSION = 1;
 const STORE = "captures";
@@ -98,6 +100,8 @@ export async function replayQueuedCaptures(): Promise<QueueReplayResult[]> {
   const queue = await listQueuedCaptures();
   const results: QueueReplayResult[] = [];
 
+  scanLog.info("queue: replay start", { queued: queue.length });
+
   for (const item of queue) {
     const form = new FormData();
     form.set("file", new File([item.blob], `${item.captureId}.jpg`, { type: "image/jpeg" }));
@@ -112,6 +116,11 @@ export async function replayQueuedCaptures(): Promise<QueueReplayResult[]> {
       const captureResponse = await fetch("/api/people/marks/capture", {
         method: "POST",
         body: form,
+      });
+
+      scanLog.info("queue: captured", {
+        captureId: item.captureId,
+        status: captureResponse.status,
       });
 
       if (!captureResponse.ok && captureResponse.status !== 409) {
@@ -133,6 +142,8 @@ export async function replayQueuedCaptures(): Promise<QueueReplayResult[]> {
         continue;
       }
 
+      // Starting extraction is a fast, fire-and-forget call now: the job runs detached and the
+      // draft lands in the envelope either way.
       await fetch("/api/people/marks/extract", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -141,11 +152,27 @@ export async function replayQueuedCaptures(): Promise<QueueReplayResult[]> {
           examTypeId: item.examTypeId,
           captureId: item.captureId,
         }),
-      }).catch(() => undefined);
+      })
+        .then((response) =>
+          scanLog.info("queue: extract started", {
+            captureId: item.captureId,
+            status: response.status,
+          })
+        )
+        .catch((cause: unknown) =>
+          scanLog.warn("queue: extract start failed", {
+            captureId: item.captureId,
+            error: cause instanceof Error ? cause.message : String(cause),
+          })
+        );
 
       await removeQueuedCapture(item.captureId);
       results.push({ captureId: item.captureId, outcome: "sent" });
-    } catch {
+    } catch (cause) {
+      scanLog.error("queue: replay item failed", {
+        captureId: item.captureId,
+        error: cause instanceof Error ? cause.message : String(cause),
+      });
       results.push({
         captureId: item.captureId,
         outcome: "failed",

@@ -2,6 +2,7 @@ import { and, eq, inArray, like, sql } from "drizzle-orm";
 import { getDatabase } from "$lib/server/db";
 import { smResultStores, smStudentTimelines, teacherRemarks } from "$lib/server/db/sms-schema";
 import {
+  isStaleExtracting,
   isStaleQueued,
   parseEnvelope,
   type ScanEnvelope,
@@ -57,6 +58,12 @@ export function resolveScanStatus(sources: ScanStatusSources): ScanUiStatus {
   }
 
   if (envelope.status === "queued" && isStaleQueued(envelope, { now })) return "failed";
+  /**
+   * Extraction is detached from the request, so a restart can orphan it. Reporting `extracting`
+   * forever would leave the row spinning with no way out; `failed` is the honest state, and it
+   * lets the teacher retry.
+   */
+  if (isStaleExtracting(envelope, { now })) return "failed";
   if (PRECEDENCE.includes(envelope.status)) {
     // Send succeeded, envelope write lost — publish is still the truthful state.
     if (envelope.status === "committed" && hasPublishedTimeline) return "published";

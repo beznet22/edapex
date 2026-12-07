@@ -64,6 +64,17 @@
 
   const itemClass =
     "min-h-11 cursor-pointer rounded-lg px-3 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 sm:min-h-9";
+
+  /**
+   * Whether the overflow menu has anything in it.
+   *
+   * An un-scanned row normally has no scan actions, so without this it would render an empty menu.
+   * It appears as soon as there is a non-scan action — "Demote to pool" above all — because an
+   * un-scanned claim is exactly the mistake a teacher needs to undo.
+   */
+  const showMenu = $derived(
+    status !== "extracting" && (status !== "not_uploaded" || Boolean(onEdit || onDemote))
+  );
 </script>
 
 <div class="flex items-center justify-end gap-1.5">
@@ -88,7 +99,15 @@
     <Button size="sm" onclick={() => onRetry?.()} disabled={busy}>Retry</Button>
   {/if}
 
-  {#if status !== "not_uploaded" && status !== "extracting"}
+  <!--
+    The menu is shown whenever it has something in it, not whenever a scan exists.
+
+    It used to be gated on `status !== "not_uploaded"`, which hid "Demote to pool" from exactly the
+    pupils a teacher most needs to release: an un-scanned claim is the common mistake, and the row
+    offered no way to undo it. Only `extracting` stays bare — there is nothing to do while a scan is
+    in flight.
+  -->
+  {#if showMenu}
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
         {#snippet child({ props })}
@@ -130,7 +149,9 @@
           </DropdownMenu.Item>
         {/if}
         {#if onEdit}
-          <DropdownMenu.Separator />
+          {#if status !== "not_uploaded"}
+            <DropdownMenu.Separator />
+          {/if}
           <DropdownMenu.Item class={itemClass} onclick={() => onEdit?.()}>
             View / edit
           </DropdownMenu.Item>

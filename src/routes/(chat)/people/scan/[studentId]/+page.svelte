@@ -16,6 +16,7 @@
     STEADY_HOLD_MS,
     type QualityResult,
   } from "$lib/people/scan/capture-quality";
+  import { scanLog } from "$lib/people/scan/scan-log";
   import { compressScan } from "$lib/people/scan/scan-compress";
   import { computeVideoCrop } from "$lib/people/scan/scan-crop";
   import {
@@ -226,30 +227,114 @@
     form.set("source", "camera");
 
     phase = "uploading";
-    const captureResponse = await fetch("/api/people/marks/capture", {
-      method: "POST",
-      body: form,
+    const captureStarted = Date.now();
+    scanLog.info("capture: upload start", {
+      studentId: student.id,
+      examTypeId: data.examTypeId,
+      bytes: compressed.file.size,
+      originalBytes: file.size,
+      type: compressed.file.type,
+      online: navigator.onLine,
+    });
+
+    let captureResponse: Response;
+    try {
+      captureResponse = await fetch("/api/people/marks/capture", {
+        method: "POST",
+        body: form,
+      });
+    } catch (cause) {
+      /*
+       * "Failed to fetch" is the browser's own message for a request that never completed: DNS,
+       * a dropped connection, the server restarting mid-upload, or an aborted body. It says nothing
+       * about which, so log what we do know before rethrowing something a person can act on.
+       */
+      scanLog.error("capture: network error", {
+        studentId: student.id,
+        bytes: compressed.file.size,
+        online: navigator.onLine,
+        elapsedMs: Date.now() - captureStarted,
+        error: cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause),
+      });
+      throw new Error(
+        navigator.onLine
+          ? "The upload could not reach the server. Check your connection and try again."
+          : "You are offline. The photo was not sent."
+      );
+    }
+
+    scanLog.info("capture: response", {
+      status: captureResponse.status,
+      elapsedMs: Date.now() - captureStarted,
     });
     if (!captureResponse.ok) {
-      const failure = (await captureResponse.json().catch(() => ({}))) as { error?: string };
-      throw new Error(failure.error ?? "The capture could not be saved");
+      const body = await captureResponse.text().catch(() => "");
+      scanLog.error("capture: rejected", {
+        status: captureResponse.status,
+        body: body.slice(0, 500),
+      });
+      let message = "The capture could not be saved";
+      try {
+        message = (JSON.parse(body) as { error?: string }).error ?? message;
+      } catch {
+        // Non-JSON body: the status and the logged slice are the useful part.
+      }
+      throw new Error(message);
     }
     const { captureId } = (await captureResponse.json()) as { captureId: string };
 
     phase = "extracting";
-    const extractResponse = await fetch("/api/people/marks/extract", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ studentId: student.id, examTypeId: data.examTypeId, captureId }),
-    });
+    const extractStarted = Date.now();
+    scanLog.info("extract: start", { studentId: student.id, captureId });
+
+    let extractResponse: Response;
+    try {
+      extractResponse = await fetch("/api/people/marks/extract", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ studentId: student.id, examTypeId: data.examTypeId, captureId }),
+      });
+    } catch (cause) {
+      // Starting the job is a single fast call now, so a network error here means the request
+      // never reached the server at all — not that it timed out waiting for the model.
+      scanLog.error("extract: network error", {
+        studentId: student.id,
+        captureId,
+        online: navigator.onLine,
+        elapsedMs: Date.now() - extractStarted,
+        error: cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause),
+      });
+      throw new Error(
+        navigator.onLine
+          ? "Extraction could not be started. Check your connection and try again."
+          : "You are offline. The scan was saved but not started."
+      );
+    }
+
     const extracted = (await extractResponse.json().catch(() => ({}))) as {
       status?: string;
-      failure?: { message?: string };
+      failure?: { message?: string; code?: string };
     };
+    scanLog.info("extract: response", {
+      status: extractResponse.status,
+      state: extracted.status,
+      elapsedMs: Date.now() - extractStarted,
+    });
 
-    if (!extractResponse.ok || extracted.status === "failed") {
-      throw new Error(extracted.failure?.message ?? "Extraction failed");
+    /**
+     * 202 means the server took the job and is running it in the background; the sheet fills from
+     * the `/draft` poll below. Any other non-OK status is a real refusal (409 already running,
+     * 402 spend cap, 404 capture gone) and is reported now rather than after a long poll.
+     */
+    const accepted = extractResponse.status === 202 || extracted.status === "extracting";
+    if (!accepted && (!extractResponse.ok || extracted.status === "failed")) {
+      scanLog.error("extract: refused", {
+        status: extractResponse.status,
+        failure: extracted.failure,
+      });
+      throw new Error(extracted.failure?.message ?? "Extraction could not be started");
     }
+
     // No "ready" phase: the review sheet covers the camera within a frame, so a success state
     // would never be legible. Reset only once the sheet is up.
     phase = "idle";
@@ -273,10 +358,32 @@
     reviewLoading = true;
     reviewOpen = true;
 
-    const deadline = Date.now() + 45_000;
+    /**
+     * Outlast the server's 90 s watchdog, so the sheet never gives up on a run that is still
+     * alive. The old 45 s was tuned for an in-request extraction; with the work detached the
+     * client is the one doing the waiting.
+     */
+    const deadline = Date.now() + 100_000;
+    const pollStarted = Date.now();
+    let attempt = 0;
+
     while (Date.now() < deadline) {
+      attempt += 1;
       const payload = await fetchDraft(studentId);
-      if (payload === null) break;
+      scanLog.info("extract: poll", {
+        studentId,
+        attempt,
+        state: payload?.status ?? "unreachable",
+        elapsedMs: Date.now() - pollStarted,
+      });
+      if (payload === null) {
+        scanLog.warn("extract: poll failed — /draft did not answer", {
+          studentId,
+          attempt,
+          elapsedMs: Date.now() - pollStarted,
+        });
+        break;
+      }
 
       if (payload.marksheet) {
         reviewMarksheet = payload.marksheet;
@@ -289,6 +396,12 @@
 
       // `failed` is terminal — stop polling and show the reason.
       if (payload.status === "failed") {
+        scanLog.error("extract: failed", {
+          studentId,
+          attempt,
+          elapsedMs: Date.now() - pollStarted,
+          failure: payload.failure,
+        });
         reviewErrors = [
           payload.failure?.message ?? "Extraction failed. Re-scan or retry this student.",
         ];
@@ -299,6 +412,11 @@
       await new Promise((resolve) => setTimeout(resolve, 1200));
     }
 
+    scanLog.warn("extract: poll timed out", {
+      studentId,
+      attempts: attempt,
+      elapsedMs: Date.now() - pollStarted,
+    });
     reviewErrors = ["Extraction is taking longer than expected. You can review it from the roster."];
     reviewLoading = false;
   }

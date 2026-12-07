@@ -216,6 +216,27 @@ export const isStaleQueued = (
   return now - queuedAt > (options.maxAgeMs ?? STALE_QUEUED_MS);
 };
 
+/**
+ * An `extracting` envelope older than this has no live worker behind it.
+ *
+ * Extraction is detached from the request now, so it can be orphaned by a container restart — the
+ * envelope says `extracting` but nothing is running. Without this the row spins forever, which is
+ * worse than a failure because there is nothing to retry. Set well above the 90 s watchdog so a
+ * genuinely slow run is never reported as dead.
+ */
+export const STALE_EXTRACTING_MS = 3 * 60 * 1000;
+
+export const isStaleExtracting = (
+  envelope: ScanEnvelope,
+  options: { now?: Date; maxAgeMs?: number } = {}
+): boolean => {
+  if (envelope.status !== "extracting") return false;
+  const updatedAt = Date.parse(envelope.updatedAt);
+  if (Number.isNaN(updatedAt)) return true;
+  const now = (options.now ?? new Date()).getTime();
+  return now - updatedAt > (options.maxAgeMs ?? STALE_EXTRACTING_MS);
+};
+
 export const isFailureStatus = (status: ScanUiStatus): boolean => status === "failed";
 
 export const isBusyStatus = (status: ScanUiStatus): boolean =>

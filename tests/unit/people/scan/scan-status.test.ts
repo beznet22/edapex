@@ -74,14 +74,36 @@ describe("resolveScanStatus", () => {
     ).toBe("queued");
   });
 
-  it("does not demote a stale extracting envelope — that is a live server job", () => {
+  it("keeps a recently-started extracting envelope as extracting", () => {
+    /**
+     * Extraction is detached from the request now, so the envelope is the only evidence that work
+     * is running. A fresh one must stay `extracting` — the teacher is watching a spinner that is
+     * telling the truth.
+     */
+    const started = "2026-11-25T10:00:00.000Z";
     expect(
       resolveScanStatus({
-        envelope: envelopeWith("extracting"),
+        envelope: envelopeWith("extracting", started),
         ...none,
-        now: at("2026-11-26T10:00:00.000Z"),
+        now: at("2026-11-25T10:00:30.000Z"),
       })
     ).toBe("extracting");
+  });
+
+  it("demotes an orphaned extracting envelope to failed", () => {
+    /**
+     * A container restart mid-extraction leaves `extracting` with no worker behind it. Reporting
+     * that forever is worse than a failure: there is nothing to retry and no way out. The stale
+     * window is well above the 90 s watchdog, so a genuinely slow run is never mistaken for dead.
+     */
+    const started = "2026-11-25T10:00:00.000Z";
+    expect(
+      resolveScanStatus({
+        envelope: envelopeWith("extracting", started),
+        ...none,
+        now: at("2026-11-25T10:10:00.000Z"),
+      })
+    ).toBe("failed");
   });
 
   it("lets published beat a committed envelope", () => {

@@ -513,7 +513,8 @@ describe("paper identity survives to review", () => {
   // reading was discarded at extract time — so the banner could never fire for a photographed
   // page. It is now stored in the envelope as evidence, never as an identity source.
   it("persists the paper reading alongside the match verdict", async () => {
-    const source = await readFile("src/routes/api/people/marks/extract/+server.ts", "utf8");
+    // The draft is assembled by the background job now, not the route: the route only starts it.
+    const source = await readFile("src/lib/server/people/scan/scan-extract-job.ts", "utf8");
     expect(source).toContain("paperIdentity: {");
     expect(source).toContain("level: finalCheck.identity.level");
     expect(source).toContain("similarity: finalCheck.identity.similarity");
