@@ -1329,14 +1329,27 @@ export class StudentRepository extends BaseRepository {
     }, "resolveGenderId");
   }
 
-  /** Slice 1: Resolve a studentCategoryId from a human-readable category name. Returns null if not found. */
+  /**
+   * Resolves a student category from a human-readable name.
+   *
+   * The column stores the compact form (`LOWERBASIC`, `MIDDLEBASIC`, `GRADEK`) while every form
+   * admins read from writes it spaced (`LOWER BASIC`, `MIDDLE BASIC`, `GRADE K`). An exact match
+   * therefore missed the two commonest categories. Both sides are compared with spacing and
+   * punctuation removed, which makes `LOWER BASIC` and `LOWERBASIC` the same value — the same rule
+   * the scan matcher uses for subject codes.
+   */
   async resolveStudentCategoryId(name: string): Promise<number | null> {
-    if (!name) return null;
+    if (!name.trim()) return null;
     return this.withErrorHandling(async () => {
       const [row] = await this.db
         .select({ id: smStudentCategories.id })
         .from(smStudentCategories)
-        .where(eq(smStudentCategories.categoryName, name))
+        .where(
+          eq(
+            sql`REPLACE(REPLACE(UPPER(${smStudentCategories.categoryName}), ' ', ''), '/', '')`,
+            name.trim().toUpperCase().replace(/[^A-Z0-9]/g, ""),
+          ),
+        )
         .limit(1);
       return row?.id ?? null;
     }, "resolveStudentCategoryId");

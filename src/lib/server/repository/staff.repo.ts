@@ -230,17 +230,31 @@ export class StaffRepository extends BaseRepository {
     return updated.affectedRows > 0;
   }
 
+  /**
+   * Matches a designation by its title, accepting either the display form or a slug.
+   *
+   * The previous version lowercased and underscored the input — `class_teacher` — and compared it
+   * to a column that stores `Class Teacher`, so every multi-word designation missed and only
+   * single-word titles like `IT` ever worked.
+   *
+   * Underscores are now collapsed to spaces on **both** sides, which means the same call answers
+   * both callers: the pasted form says `Class Teacher`, the enrol-staff tool's schema says
+   * `class_teacher`, and both land on row 8.
+   */
   async resolveDesignationId(name: string): Promise<number | null> {
-    if (!name) return null;
+    const needle = name.trim().replace(/[_\s]+/g, " ").toUpperCase();
+    if (needle === "") return null;
     return this.withErrorHandling(async () => {
-      const normalized = name.trim().toLowerCase().replace(/\s+/g, "_");
       const [row] = await this.db
         .select({ id: smDesignations.id })
         .from(smDesignations)
         .where(
           and(
             eq(smDesignations.activeStatus, 1),
-            eq(smDesignations.title, normalized),
+            eq(
+              sql`REPLACE(UPPER(TRIM(${smDesignations.title})), '_', ' ')`,
+              needle
+            ),
           ),
         )
         .limit(1);
@@ -248,8 +262,15 @@ export class StaffRepository extends BaseRepository {
     }, "resolveDesignationId");
   }
 
+  /**
+   * Case-insensitive department match.
+   *
+   * `sm_human_departments.name` is not consistently cased — the live table holds `Academic`,
+   * `ADMIN` and `MANAGEMENT` side by side — so an exact comparison only matched when the caller
+   * typed the stored casing exactly.
+   */
   async resolveDepartmentId(name: string): Promise<number | null> {
-    if (!name) return null;
+    if (!name.trim()) return null;
     return this.withErrorHandling(async () => {
       const [row] = await this.db
         .select({ id: smHumanDepartments.id })
@@ -257,7 +278,7 @@ export class StaffRepository extends BaseRepository {
         .where(
           and(
             eq(smHumanDepartments.activeStatus, 1),
-            eq(smHumanDepartments.name, name),
+            eq(sql`UPPER(TRIM(${smHumanDepartments.name}))`, name.trim().toUpperCase()),
           ),
         )
         .limit(1);

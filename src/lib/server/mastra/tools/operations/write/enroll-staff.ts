@@ -10,12 +10,21 @@ import {
 import { StaffRepository } from "../../../../repository/staff.repo";
 import { StudentRepository } from "../../../../repository/student.repo";
 
+/**
+ * Default login role for a designation.
+ *
+ * Derived from the live `sm_staffs` table rather than guessed: across 86 staff rows, Class Teacher
+ * (8) is overwhelmingly paired with Teacher (4) — 72 of them — and Coordinator (5) with Admin (5).
+ * The previous map was shifted by one position in every entry and sent the commonest designation,
+ * Class Teacher, to role **2 — Student**, which would have created teacher logins with pupil
+ * permissions. Admins can still set any role by hand; this is only the default.
+ */
 const DESIGNATION_TO_ROLE_ID: Record<number, number> = {
-  1: 1,
-  8: 2,
-  5: 5,
-  3: 3,
-  4: 4,
+  1: 4, // IT -> Teacher
+  3: 5, // Principal -> Admin
+  4: 5, // Admin -> Admin
+  5: 5, // Coodinator -> Admin
+  8: 4, // Class Teacher -> Teacher
 } as const;
 
 export const enrollStaffSchema = z.object({
@@ -57,8 +66,14 @@ async function resolveDepartmentId(
   return staffRepo.resolveDepartmentId(department);
 }
 
-function resolveRoleId(designationId: number): number {
-  return DESIGNATION_TO_ROLE_ID[designationId] ?? 2;
+/**
+ * Fallback is the least-privileged *staff* role, never the pupil role.
+ *
+ * `?? 2` was Student — a new joiner with an unrecognised designation would have been created with
+ * a pupil's permissions. Teacher is the correct default for staff.
+ */
+export function resolveRoleId(designationId: number): number {
+  return DESIGNATION_TO_ROLE_ID[designationId] ?? 4;
 }
 
 export const enrollStaffLogic = async (

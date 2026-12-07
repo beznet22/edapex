@@ -7,8 +7,28 @@
   import SiblingPicker, { type SiblingSearchRow } from "./sibling-picker.svelte";
   import DialogShell from "./dialog-shell.svelte";
   import FormField from "./form-field.svelte";
+  import IntakePaste from "./intake-paste.svelte";
+  import IntakeTemplatePanel from "./intake-template-panel.svelte";
+  import {
+    STUDENT_TEMPLATE_FIELDS,
+    renderStudentExample,
+    renderStudentTemplate,
+  } from "$lib/people/intake/intake-templates";
   import { submitPeopleAction } from "./people-action-response";
   import type { ClassOption } from "$lib/server/people/people-types";
+  import type {
+    IntakeResolution,
+    StudentIntake,
+  } from "$lib/server/people/intake/intake-schema";
+
+  type StudentPreview = {
+    raw: StudentIntake;
+    class: IntakeResolution<{ classId: number; sectionId: number }>;
+    category: IntakeResolution<number>;
+    gender: IntakeResolution<number>;
+    guardianRelation: "father" | "mother" | "other";
+    errors: string[];
+  };
 
   type StudentOptions = {
     classes: ClassOption[];
@@ -54,6 +74,18 @@
   let created = $state<CreatedStudent | null>(null);
   let sibling = $state<SiblingSearchRow | null>(null);
 
+  /**
+   * Paste → confirm, the same two steps as Add staff.
+   *
+   * The admission form is pasted far more often than it is typed — the clerk has the message open
+   * already — so the fields are filled from the text and then confirmed. `manual` skips straight to
+   * the form, which is also what `Enter details manually` does.
+   */
+  let step = $state<"paste" | "confirm">("paste");
+  let reading = $state(false);
+  let readError = $state<string | null>(null);
+  let preview = $state<StudentPreview | null>(null);
+
   const classOptions = $derived(
     options.classes.map((option) => ({
       value: `${option.classId}:${option.sectionId}`,
@@ -97,6 +129,9 @@
       sibling = null;
       created = null;
       error = null;
+      step = "paste";
+      readError = null;
+      preview = null;
       void loadOptions();
     }
   });
@@ -112,6 +147,55 @@
 
   function field(key: keyof typeof EMPTY, value: string): void {
     form[key] = value;
+  }
+
+  const prefillId = (resolution: IntakeResolution<number>): string =>
+    resolution.kind === "resolved" ? String(resolution.value) : "";
+
+  function applyPreview(next: StudentPreview): void {
+    form = {
+      ...EMPTY,
+      firstName: next.raw.firstName,
+      lastName: next.raw.lastName,
+      genderId: prefillId(next.gender),
+      categoryId: prefillId(next.category),
+      guardianRelation: next.guardianRelation,
+      guardiansName: next.raw.guardianName,
+      guardiansEmail: next.raw.guardianEmail,
+      guardiansMobile: next.raw.guardianPhone,
+      classValue:
+        next.class.kind === "resolved"
+          ? `${next.class.value.classId}:${next.class.value.sectionId}`
+          : "",
+    };
+    preview = next;
+    step = "confirm";
+  }
+
+  async function read(text: string): Promise<void> {
+    reading = true;
+    readError = null;
+    try {
+      const response = await fetch("/api/people/intake/student", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const body = (await response.json()) as {
+        ok?: boolean;
+        preview?: StudentPreview;
+        error?: string;
+      };
+      if (!response.ok || !body.ok || !body.preview) {
+        readError = body.error ?? "Could not read that form";
+        return;
+      }
+      applyPreview(body.preview);
+    } catch {
+      readError = "Could not reach the server. Check the connection and try again.";
+    } finally {
+      reading = false;
+    }
   }
 
   async function submit(): Promise<void> {
@@ -161,7 +245,11 @@
 <DialogShell
   bind:open
   title="Add student"
-  description="Creates the student, a login, and either links an existing parent or creates one."
+  description={created
+    ? "The pupil is admitted. Passwords are shown once."
+    : step === "paste"
+      ? "Paste the admission form. The details are read and shown for you to confirm."
+      : "Check the details, then create the student, their login and the parent record."}
   width="2xl"
 >
 
@@ -186,6 +274,34 @@
             Linked to an existing parent; no new parent login was created.
           </p>
         {/if}
+      </div>
+    {:else if step === "paste"}
+      <IntakeTemplatePanel
+        fields={STUDENT_TEMPLATE_FIELDS}
+        template={renderStudentTemplate()}
+        example={renderStudentExample()}
+      />
+
+      <IntakePaste
+        placeholder={`Paste the whole form, for example:\n\n📋 New Student Admission Form\nfirstName: John\nlastName: Doe\ngender: Male\ncategory: LOWER BASIC\nguardianRelation: Father\nguardianName: Austin Edor\nguardianPhone: +2348096041250\nguardianEmail: edoraustin@yahoo.com\nassignedClass: @class LOWERBASIC 2 B`}
+        submitLabel="Read form"
+        pending={reading}
+        error={readError}
+        onsubmit={read}
+      />
+
+      <div class="flex justify-center pt-1">
+        <Button
+          variant="link"
+          size="sm"
+          onclick={() => {
+            preview = null;
+            step = "confirm";
+          }}
+          class="text-muted-foreground"
+        >
+          Enter details manually instead
+        </Button>
       </div>
     {:else}
       {#if error}
@@ -338,7 +454,17 @@
   {#snippet footer()}
     {#if created}
       <Button type="button" onclick={() => (open = false)}>Done</Button>
+    {:else if step === "paste"}
+      <Button type="button" variant="outline" onclick={() => (open = false)}>Cancel</Button>
     {:else}
+      <Button
+        type="button"
+        variant="ghost"
+        onclick={() => (step = "paste")}
+        disabled={pending}
+      >
+        Back to paste
+      </Button>
       <Button type="submit" form="student-create-form" disabled={pending}>
         {pending ? "Creating…" : "Create student"}
       </Button>
