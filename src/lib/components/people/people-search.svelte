@@ -15,12 +15,24 @@
 
   let term = $state(untrack(() => value));
   let timer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * The last query **this** component sent to the URL.
+   *
+   * Without it the sync effect below is a feedback loop: the URL lags the keystroke by the debounce,
+   * so `goto` returns an older `value` and writing it back truncated what was being typed and threw
+   * the caret to the end. That is what made searching feel like the page was reloading.
+   */
+  let lastSent = untrack(() => value);
 
   $effect(() => {
     const external = value;
-    if (untrack(() => term) !== external) {
-      term = external;
-    }
+    // Mid-typing this component owns the text; a pending debounce means an in-flight `goto` will
+    // only echo an older value back. Only adopt a change that did not originate here — a back
+    // button, a tab switch, an external clear.
+    if (timer !== null) return;
+    if (external === untrack(() => lastSent)) return;
+    lastSent = external;
+    term = external;
   });
 
   $effect(() => () => {
@@ -32,10 +44,14 @@
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
+      const query = term.trim();
+      // Recorded before the round trip so the sync effect can tell its own echo from an outside
+      // change and leave the caret alone.
+      lastSent = query;
       // One character counts. The old two-character floor meant the first keystroke visibly did
       // nothing, which reads as a broken input — it was only ever there to spare a submit-based
       // search from noise.
-      onSearch(term.trim());
+      onSearch(query);
     }, 300);
   }
 </script>

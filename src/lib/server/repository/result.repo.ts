@@ -435,7 +435,17 @@ export class ResultsRepository extends BaseRepository {
 
       const [ratings, [remark], examType, academic, resultRecords, marks, [attendance]] = await Promise.all([
         this.getStudentRatings({ studentId: id, examTypeId: examId, academicId: academicId ?? undefined }),
-        this.getTeacherRemarks({ studentId: id, examTypeId: examId }),
+        /**
+         * Scoped to the same year as the ratings and the result rows. The year was omitted, so a
+         * pupil with remarks in two years could surface last year's comment on this year's report —
+         * `academicId` is a unique key component on `sm_teacher_remarks`, and leaving it out made the
+         * lookup match whichever row came back first.
+         */
+        this.getTeacherRemarks({
+          studentId: id,
+          examTypeId: examId,
+          academicId: academicId ?? undefined,
+        }),
         this.getCurrentTerm(examId),
         this.getActiveAcademicYear(),
         // Query 1: Fetch all result records from smResultStores (one per subject)

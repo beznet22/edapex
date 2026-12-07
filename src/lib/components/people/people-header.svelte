@@ -7,13 +7,10 @@
   import Users from "@lucide/svelte/icons/users";
   import CalendarPlus from "@lucide/svelte/icons/calendar-plus";
   import ArrowUpDown from "@lucide/svelte/icons/arrow-up-down";
-  import PeopleSearch from "./people-search.svelte";
   import YearSwitcher from "./year-switcher.svelte";
 
   let {
-    q,
     canManage,
-    onSearch,
     onAddStaff,
     onAddStudent,
     onManageAssignments,
@@ -23,9 +20,7 @@
     years = [],
     activeYearId = null,
   }: {
-    q: string;
     canManage: boolean;
-    onSearch: (query: string) => void;
     onAddStaff?: () => void;
     onAddStudent?: () => void;
     onManageAssignments?: () => void;
@@ -62,8 +57,6 @@
     {#if canManage && years.length > 0}
       <YearSwitcher {years} activeId={activeYearId} />
     {/if}
-
-    <PeopleSearch value={q} {onSearch} />
 
     {#if onAddClass}
       <Button class="w-full sm:w-auto" onclick={onAddClass}>Add class</Button>

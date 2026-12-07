@@ -16,6 +16,7 @@
   import PdfPreviewSheet from "$lib/components/people/scan/pdf-preview-sheet.svelte";
   import ScanOfflineBanner from "$lib/components/people/scan/scan-offline-banner.svelte";
   import { countQueuedCaptures } from "$lib/people/scan/scan-queue";
+  import PeopleSearch from "$lib/components/people/people-search.svelte";
   import ManageAssignmentsDialog from "$lib/components/people/manage-assignments-dialog.svelte";
   import SelfAssignDialog from "$lib/components/people/self-assign-dialog.svelte";
   import NewYearWizard from "$lib/components/people/new-year-wizard.svelte";
@@ -448,9 +449,7 @@
   <div class="safe-area-bottom min-h-0 flex-1 overflow-y-auto bg-background">
     <div class="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-10">
       <PeopleHeader
-        q={filters.q}
         canManage={data.canManage}
-        onSearch={handleSearch}
         onAddStaff={() => (createStaffOpen = true)}
         onAddStudent={() => (newStudentOpen = true)}
         onManageAssignments={() => openManage()}
@@ -487,6 +486,12 @@
         {/if}
 
         <div class="space-y-3">
+          <!--
+            The search sits here, not in the header: on mobile the header stacks title → year →
+            search → actions, which pushed the box below the fold and left it several screens from
+            the rows it filters. Adjacent to the list it reads as part of it.
+          -->
+          <PeopleSearch value={filters.q} onSearch={handleSearch} />
           <PeopleTabs {tabs} active={data.tab} onselect={handleTab} />
           <PeopleFilterMenu filters={filters} onChange={handleFilter} />
 

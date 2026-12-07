@@ -37,8 +37,13 @@
     <StudentRatings ratings={data.ratings} />
   {/if}
 
-  <!-- Teacher's Remark -->
-  {#if category !== "DAYCARE"}
-    <TeacherRemark remark={data.remark} />
-  {/if}
+  <!--
+    Teacher's Remark — shown for every category, DAYCARE included.
+
+    This used to be gated on `category !== "DAYCARE"`, so a daycare report printed without the
+    teacher's comment even though the remark was written and stored. The sentence a teacher writes
+    about a three-year-old is the most useful part of that report; scoring is what differs for
+    DAYCARE (see ScoreSummary below), not the prose.
+  -->
+  <TeacherRemark remark={data.remark} />
 </div>

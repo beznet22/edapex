@@ -137,19 +137,6 @@ import { goto, invalidateAll, pushState } from "$app/navigation";
               <span>Yahoo Parents</span>
             </Sidebar.MenuButton>
           </Sidebar.MenuItem>
-          <Sidebar.MenuItem>
-            <Sidebar.MenuButton
-              tooltipContent="Class Roster"
-              onclick={() => {
-                sidebar.setOpenMobile(false);
-                goto("/class-roster");
-              }}
-              class="text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent transition-colors font-medium"
-            >
-              <UsersIcon class="size-4 text-primary" />
-              <span>Class Roster</span>
-            </Sidebar.MenuButton>
-          </Sidebar.MenuItem>
         </Sidebar.Menu>
 
         <div class="relative group px-2 group-data-[collapsible=icon]:hidden">

@@ -17,11 +17,13 @@
   import { Alert, AlertDescription } from "$lib/components/ui/alert";
 
   /**
-   * One PDF viewer, used by the result sheet and by `/pdf-test`.
+   * One PDF viewer, used by every surface that shows a result.
    *
-   * The two had drifted: the sheet checked only `isLoaded`, so a document that failed to fetch
-   * rendered a spinner forever, while the test page surfaced the error and worked. A viewer that is
-   * duplicated is a viewer that diverges, and this cost several rounds of diagnosis.
+   * There used to be two: this one and a near-copy on a throwaway `/pdf-test` page. They had
+   * drifted — the sheet checked only `isLoaded`, so a document that failed to fetch rendered a
+   * spinner forever, while the test copy surfaced the error and worked. A viewer that is duplicated
+   * is a viewer that diverges, and this cost several rounds of diagnosis. The test page is gone;
+   * there is one copy to keep honest.
    *
    * `worker: false` and a local `wasmUrl` are both deliberate:
    *

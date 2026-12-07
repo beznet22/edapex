@@ -12,9 +12,9 @@
    * `ResponsiveSheet` gives a bottom sheet on mobile and a slide-over on desktop; `dvh` keeps the
    * scroller inside the sheet so vertical panning never dismisses it.
    *
-   * All engine wiring lives in `pdf-viewer.svelte`, shared with `/pdf-test`. While this component
-   * owned its own copy the two drifted: this one checked only `isLoaded`, so a document that failed
-   * to fetch spun forever and read as a layout bug. One viewer cannot diverge from itself.
+   * All engine wiring lives in `pdf-viewer.svelte`. While this component owned its own copy the two
+   * drifted: this one checked only `isLoaded`, so a document that failed to fetch spun forever and
+   * read as a layout bug. One viewer cannot diverge from itself.
    */
   let {
     open = $bindable(false),
