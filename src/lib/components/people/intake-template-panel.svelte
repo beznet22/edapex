@@ -87,15 +87,25 @@
       <div class="grid gap-2 sm:grid-cols-2">
         <div class="min-w-0">
           <p class="text-xs font-medium text-foreground">They fill in</p>
-          <p class="text-pretty text-xs text-muted-foreground">
-            {personFields.map((field) => field.label).join(", ")}
-          </p>
+          <ul class="mt-1 space-y-0.5 text-xs text-muted-foreground">
+            {#each personFields as field (field.label)}
+              <li class="min-w-0">
+                <span class="text-foreground">{field.label}</span>{#if field.optional}<span
+                    class="text-muted-foreground"> (optional)</span
+                  >{/if}{#if field.hint}<span class="block truncate ps-2 text-muted-foreground"
+                    >{field.hint}</span
+                  >{/if}
+              </li>
+            {/each}
+          </ul>
         </div>
         <div class="min-w-0">
           <p class="text-xs font-medium text-foreground">The school fills in</p>
-          <p class="text-pretty text-xs text-muted-foreground">
-            {adminFields.map((field) => field.label).join(", ")}
-          </p>
+          <ul class="mt-1 space-y-0.5 text-xs text-muted-foreground">
+            {#each adminFields as field (field.label)}
+              <li class="text-foreground">{field.label}</li>
+            {/each}
+          </ul>
         </div>
       </div>
 

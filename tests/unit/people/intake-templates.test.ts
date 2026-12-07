@@ -12,11 +12,13 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  isHintPlaceholder,
   renderStaffExample,
   renderStaffTemplate,
   renderStudentExample,
   renderStudentTemplate,
   STAFF_TEMPLATE_FIELDS,
+  stripHintPlaceholder,
   STUDENT_TEMPLATE_FIELDS,
 } from "$lib/people/intake/intake-templates";
 import { staffIntakeSchema, studentIntakeSchema } from "$lib/server/people/intake/intake-schema";
@@ -51,13 +53,19 @@ describe("staff template", () => {
     expect(template).toContain("Experience (Optional):");
   });
 
+  it("teaches the expected answer for the constrained fields", () => {
+    expect(template).toContain("Gender: [Male|Female]");
+    expect(template).toContain("First Name: [Required]");
+    expect(template).toContain("Email: [Required");
+  });
+
   it("survives being pasted back with everything the person was asked to fill", () => {
     const filled = template
-      .replace("First Name:", "First Name: John")
-      .replace("Last Name:", "Last Name: Emmanuel")
-      .replace("Email:", "Email: doejohn@gmail.com")
-      .replace("Phone:", "Phone: 08096041250")
-      .replace("Gender:", "Gender: Male");
+      .replace("First Name: [Required]", "First Name: John")
+      .replace("Last Name: [Required]", "Last Name: Emmanuel")
+      .replace("Email: [Required — this becomes the login]", "Email: doejohn@gmail.com")
+      .replace("Phone: [e.g. 08096041250]", "Phone: 08096041250")
+      .replace("Gender: [Male|Female]", "Gender: Male");
 
     // The school's section is still blank — that is what the admin completes in the preview.
     expect(filled).toContain("Department:");
@@ -66,8 +74,10 @@ describe("staff template", () => {
 
   it("shows a worked example with invented names", () => {
     const example = renderStaffExample();
-    expect(example).toContain("John");
+    expect(example).toContain("Chidinma");
     expect(example).toContain("Class Teacher");
+    // The example is fully filled, so it shows the school's section complete.
+    expect(example).toContain("Department: Academic");
     // Never a real staff member's data.
     expect(example).not.toContain("Edor");
   });
@@ -89,15 +99,23 @@ describe("student template", () => {
     expect(personSection).toContain("Guardian Email:");
   });
 
+  it("states the allowed guardian relations and the phone shape", () => {
+    expect(template).toContain("Guardian Relation: [Father|Mother|Other]");
+    expect(template).toContain("+countrycode+number");
+  });
+
   it("keeps every template field present exactly once", () => {
     for (const field of STUDENT_TEMPLATE_FIELDS) {
-      const occurrences = template.split(`${field.label}`).length - 1;
+      // `Qualification (Optional)` carries a marker, so match on the label prefix.
+      const occurrences = template.split(`${field.label}:`).length - 1;
       expect(occurrences, `${field.label} should appear once`).toBe(1);
     }
   });
 
   it("shows a worked example", () => {
     expect(renderStudentExample()).toContain("Ngozi Okonkwo");
+    // And never a real pupil's data.
+    expect(renderStudentExample()).not.toContain("Edor");
   });
 });
 
@@ -152,5 +170,31 @@ describe("schema accepts an unfilled template", () => {
       assignedClass: "",
     });
     expect(result.success).toBe(true);
+  });
+});
+
+describe("hint placeholders", () => {
+  /**
+   * A form forwarded without being filled must not produce a pupil called `[Required]`. The check
+   * is a regex on a bracketed value, which is why it is pinned separately from the renderer.
+   */
+  it("recognises an unanswered hint", () => {
+    expect(isHintPlaceholder("[Required]")).toBe(true);
+    expect(isHintPlaceholder("[Male|Female]")).toBe(true);
+    expect(isHintPlaceholder("  [Required — full name]  ")).toBe(true);
+  });
+
+  it("does not treat a real answer as a hint", () => {
+    expect(isHintPlaceholder("Female")).toBe(false);
+    expect(isHintPlaceholder("Chiamaka")).toBe(false);
+    expect(isHintPlaceholder("08096041250")).toBe(false);
+    // A bracketed aside inside a longer value is a value, not a placeholder.
+    expect(isHintPlaceholder("Ngozi Okonkwo (mother)")).toBe(false);
+  });
+
+  it("strips a hint to nothing, and leaves an answer alone", () => {
+    expect(stripHintPlaceholder("[Required]")).toBe("");
+    expect(stripHintPlaceholder("Female")).toBe("Female");
+    expect(stripHintPlaceholder("  Female  ")).toBe("Female");
   });
 });

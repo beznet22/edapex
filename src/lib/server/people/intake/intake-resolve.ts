@@ -1,4 +1,5 @@
 import type { ClassOption } from "../people-types";
+import { stripHintPlaceholder } from "$lib/people/intake/intake-templates";
 import type {
   IntakeResolution,
   StaffIntake,
@@ -112,13 +113,27 @@ const ROLE_TO_RELATION: Record<string, "father" | "mother" | "other"> = {
 const toRelation = (raw: string): "father" | "mother" | "other" =>
   ROLE_TO_RELATION[raw.trim().toLowerCase()] ?? "other";
 
+/**
+ * Drops any value the filler never replaced.
+ *
+ * The template's guidance lives in square brackets (`Gender: [Male|Female]`), and a form forwarded
+ * without edits comes back carrying them verbatim. Taken at face value that becomes a staff member
+ * named `[Required]`, which the preview would cheerfully ask an admin to confirm. An unanswered
+ * field must read as unanswered.
+ */
+const sanitise = <T extends Record<string, string>>(raw: T): T =>
+  Object.fromEntries(
+    Object.entries(raw).map(([key, value]) => [key, stripHintPlaceholder(value)])
+  ) as T;
+
 export async function resolveStaffIntake(input: {
   raw: StaffIntake;
   studentRepo: Pick<StudentLookup, "resolveGenderId">;
   staffRepo: StaffLookup;
   options: StaffIntakeOptions;
 }): Promise<StaffIntakePreview> {
-  const { raw, options } = input;
+  const { options } = input;
+  const raw = sanitise(input.raw);
 
   const [designationId, departmentId, genderId] = await Promise.all([
     input.staffRepo.resolveDesignationId(raw.designation),
@@ -185,7 +200,8 @@ export async function resolveStudentIntake(input: {
   studentRepo: StudentLookup;
   options: StudentIntakeOptions;
 }): Promise<StudentIntakePreview> {
-  const { raw, options } = input;
+  const { options } = input;
+  const raw = sanitise(input.raw);
 
   const [categoryId, genderId, classResults] = await Promise.all([
     input.studentRepo.resolveStudentCategoryId(raw.category),

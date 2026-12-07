@@ -217,3 +217,57 @@ describe("resolveStudentIntake", () => {
     expect(preview.raw.guardianName).toBe("Austin Edor");
   });
 });
+
+describe("hint placeholders never reach the record", () => {
+  /**
+   * A form forwarded without being filled comes back with the template's guidance still in it.
+   * Read literally that is a staff member named `[Required]`, and the preview would ask an admin to
+   * confirm it — the failure looks like a success.
+   */
+  it("treats an unfilled name hint as missing", async () => {
+    const repos = fakeRepos({ designationId: 8, departmentId: 3, genderId: 1 });
+    const preview = await resolveStaffIntake({
+      raw: staffRaw({ firstName: "[Required]", lastName: "[Required]" }),
+      options,
+      ...repos,
+    });
+
+    expect(preview.raw.firstName).toBe("");
+    expect(preview.raw.lastName).toBe("");
+    expect(preview.errors).toContain("First name is required");
+    expect(preview.errors).toContain("Last name is required");
+  });
+
+  it("drops a hint from an official field so the admin is asked instead", async () => {
+    const repos = fakeRepos({ designationId: null, departmentId: 3, genderId: 1 });
+    const preview = await resolveStaffIntake({
+      raw: staffRaw({ designation: "[the school sets this]" }),
+      options,
+      ...repos,
+    });
+
+    // The bracketed guidance is not sent to the resolver as a designation name.
+    expect(repos.staffRepo.resolveDesignationId).toHaveBeenCalledWith("");
+    expect(preview.designation.kind).toBe("unresolved");
+  });
+
+  it("keeps a real answer untouched", async () => {
+    const repos = fakeRepos({ designationId: 8, departmentId: 3, genderId: 1 });
+    const preview = await resolveStaffIntake({ raw: staffRaw(), options, ...repos });
+
+    expect(preview.raw.firstName).toBe("John");
+    expect(preview.raw.gender).toBe("Male");
+  });
+
+  it("treats an unfilled guardian hint as missing on the student form", async () => {
+    const repos = fakeRepos({ categoryId: 4, genderId: 1, classes: [classResults[1]] });
+    const preview = await resolveStudentIntake({
+      raw: studentRaw({ guardianName: "[Required — full name]" }),
+      options: { classes: [], categories: options.departments, genders: options.genders },
+      ...repos,
+    });
+
+    expect(preview.raw.guardianName).toBe("");
+    expect(preview.errors).toContain("Guardian name is required");
+  });
+});

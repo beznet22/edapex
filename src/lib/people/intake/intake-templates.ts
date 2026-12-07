@@ -9,156 +9,152 @@
  * - **Fillable** — the personal details only the person themselves knows (names, contact, gender,
  *   guardian details).
  *
- * The copy sent out therefore carries the fillable fields with blank values and marks the official
- * ones, so the person filling it knows to leave them for the office. The prompt and the resolver
- * already treat an empty value as "not provided" rather than an error, so a form returned without
- * them still parses — the admin completes those fields in the preview.
+ * Each field also carries a **hint** in square brackets — `Gender: [Male|Female]`. A bare list of
+ * labels says nothing about the expected shape, and a free-text gender or a phone number without a
+ * country code comes back unusable. The hint is guidance, not data: a value still wrapped in
+ * brackets counts as unanswered, so a form forwarded without edits is read as empty rather than as
+ * a pupil called "Required".
  */
 
 export type TemplateField = {
   /** The label as it appears in the template. */
   label: string;
-  /** Written into the template right after the colon. Empty for a field to be filled. */
+  /** Written right after the colon for a worked example. Empty for a blank field. */
   value: string;
   /** Official fields are the school's to set; fillable ones belong to the person. */
   owner: "admin" | "person";
   /** Appended as `(Optional)` so a filler knows they may skip it. */
   optional?: boolean;
-};
-
-const line = (field: TemplateField): string => {
-  const marker = field.optional ? " (Optional)" : "";
-  const value = field.value === "" ? "" : ` ${field.value}`;
-  return `${field.label}${marker}:${value}`;
+  /** Bracket guidance in the blank template. An instruction, never a value. */
+  hint?: string;
 };
 
 /**
- * Built from the same field list the parser reads, so a template can never drift from the schema.
- * The order matches the WhatsApp forms the school already uses, which is why it is not alphabetical.
+ * A value that is still its own hint, e.g. `[Required]` or `[Male|Female]`.
+ *
+ * Someone will forward the template without filling it. Without this check the model reads
+ * `First Name: [Required]` as the name "Required", and the admin is invited to confirm a pupil
+ * called `[Required]` — a failure that looks like success.
+ */
+export const isHintPlaceholder = (value: string): boolean => /^\s*\[[^\]]*\]\s*$/.test(value);
+
+/** Drops a hint the filler never replaced. */
+export const stripHintPlaceholder = (value: string): string =>
+  isHintPlaceholder(value) ? "" : value.trim();
+
+const line = (field: TemplateField): string => {
+  const marker = field.optional ? " (Optional)" : "";
+  if (field.value !== "") return `${field.label}${marker}: ${field.value}`;
+  return `${field.label}${marker}:${field.hint ? ` [${field.hint}]` : ""}`;
+};
+
+/**
+ * Order matches the WhatsApp forms the school already uses, which is why it is not alphabetical.
+ * The hints use the same words as the dropdowns (`Male|Female`, the category list), so an answer
+ * can be resolved against the real rows without interpretation.
  */
 export const STAFF_TEMPLATE_FIELDS: TemplateField[] = [
-  { label: "First Name", value: "", owner: "person" },
-  { label: "Last Name", value: "", owner: "person" },
-  { label: "Email", value: "", owner: "person" },
-  { label: "Phone", value: "", owner: "person" },
-  { label: "Qualification", value: "", owner: "person", optional: true },
-  { label: "Experience", value: "", owner: "person", optional: true },
-  { label: "Gender", value: "", owner: "person" },
-  { label: "Department", value: "", owner: "admin" },
-  { label: "Designation", value: "", owner: "admin" },
-  { label: "Role", value: "", owner: "admin" },
+  { label: "First Name", value: "", owner: "person", hint: "Required" },
+  { label: "Last Name", value: "", owner: "person", hint: "Required" },
+  { label: "Email", value: "", owner: "person", hint: "Required — this becomes the login" },
+  { label: "Phone", value: "", owner: "person", hint: "e.g. 08096041250" },
+  { label: "Qualification", value: "", owner: "person", optional: true, hint: "e.g. B.Ed English" },
+  { label: "Experience", value: "", owner: "person", optional: true, hint: "e.g. 4 years" },
+  { label: "Gender", value: "", owner: "person", hint: "Male|Female" },
+  { label: "Department", value: "", owner: "admin", hint: "the school sets this" },
+  { label: "Designation", value: "", owner: "admin", hint: "the school sets this" },
+  { label: "Role", value: "", owner: "admin", hint: "the school sets this" },
 ];
 
 export const STUDENT_TEMPLATE_FIELDS: TemplateField[] = [
-  { label: "First Name", value: "", owner: "person" },
-  { label: "Last Name", value: "", owner: "person" },
-  { label: "Gender", value: "", owner: "person" },
-  { label: "Category", value: "", owner: "admin" },
-  { label: "Guardian Relation", value: "", owner: "person" },
-  { label: "Guardian Name", value: "", owner: "person" },
-  { label: "Guardian Phone", value: "", owner: "person" },
-  { label: "Guardian Email", value: "", owner: "person" },
-  { label: "Assigned Class", value: "", owner: "admin" },
+  { label: "First Name", value: "", owner: "person", hint: "Required" },
+  { label: "Last Name", value: "", owner: "person", hint: "Required" },
+  { label: "Gender", value: "", owner: "person", hint: "Male|Female" },
+  { label: "Guardian Relation", value: "", owner: "person", hint: "Father|Mother|Other" },
+  { label: "Guardian Name", value: "", owner: "person", hint: "Required — full name" },
+  {
+    label: "Guardian Phone",
+    value: "",
+    owner: "person",
+    hint: "+countrycode+number, e.g. +2348096041250",
+  },
+  { label: "Guardian Email", value: "", owner: "person", hint: "Required" },
+  {
+    label: "Category",
+    value: "",
+    owner: "admin",
+    hint: "DAYCARE, NURSERY, GRADEK, LOWER BASIC, MIDDLE BASIC, UPPER BASIC",
+  },
+  { label: "Assigned Class", value: "", owner: "admin", hint: "e.g. LOWER BASIC 2 B" },
 ];
 
 /**
  * The text an admin copies and sends.
  *
- * The "filled by the school" note is not decoration: without it people fill in the department
- * themselves, and the office has to correct a form that looked complete. Everything else stays
- * plain enough to survive a paste into WhatsApp, which strips formatting but keeps newlines.
+ * The "filled by the school" note is not decoration: without it people fill the department in
+ * themselves and the office has to correct a form that looked complete. Everything else stays plain
+ * enough to survive a paste into WhatsApp, which strips formatting but keeps newlines.
  */
-export function renderStaffTemplate(fields: TemplateField[] = STAFF_TEMPLATE_FIELDS): string {
+function render(fields: TemplateField[], title: string): string {
   const adminLines = fields.filter((field) => field.owner === "admin").map(line);
   const personLines = fields.filter((field) => field.owner === "person").map(line);
 
   return [
-    "📋 New Staff Registration Form",
+    title,
     "",
     ...personLines,
     "",
     "— Filled in by the school —",
     ...adminLines,
     "",
-    "Leave the last section blank. The school office completes it.",
+    "Replace each [bracket] with your answer, then send this back. Leave the last section blank —",
+    "the school office completes it.",
   ].join("\n");
 }
 
-export function renderStudentTemplate(fields: TemplateField[] = STUDENT_TEMPLATE_FIELDS): string {
-  const adminLines = fields.filter((field) => field.owner === "admin").map(line);
-  const personLines = fields.filter((field) => field.owner === "person").map(line);
+export const renderStaffTemplate = (fields: TemplateField[] = STAFF_TEMPLATE_FIELDS): string =>
+  render(fields, "📋 New Staff Registration Form");
 
-  return [
-    "📋 New Student Admission Form",
-    "",
-    ...personLines,
-    "",
-    "— Filled in by the school —",
-    ...adminLines,
-    "",
-    "Leave the last section blank. The school office completes it.",
-  ].join("\n");
-}
+export const renderStudentTemplate = (fields: TemplateField[] = STUDENT_TEMPLATE_FIELDS): string =>
+  render(fields, "📋 New Student Admission Form");
 
 /**
  * A worked example, shown to an admin so they can see the shape before sending it.
  *
- * Uses invented names deliberately — never a real staff member or pupil from the database.
+ * Invented names deliberately — never a real staff member or pupil from the database. Fully filled,
+ * including the school's section, so it also shows what a completed form looks like.
  */
-export function renderStaffExample(): string {
-  const filled = {
-    firstName: "John",
-    lastName: "Emmanuel",
-    email: "doejohn@gmail.com",
-    mobile: "08096041250",
-    gender: "Male",
-    department: "Academic",
-    designation: "Class Teacher",
-    role: "Teacher",
-  };
-  return [
+export const renderStaffExample = (): string =>
+  [
     "📋 New Staff Registration Form",
     "",
-    `First Name: ${filled.firstName}`,
-    `Last Name: ${filled.lastName}`,
-    `Email: ${filled.email}`,
-    `Phone: ${filled.mobile}`,
-    "Qualification (Optional):",
-    "Experience (Optional):",
-    `Gender: ${filled.gender}`,
+    "First Name: Chidinma",
+    "Last Name: Okeke",
+    "Email: chidinma.okeke@gmail.com",
+    "Phone: 08033445566",
+    "Qualification (Optional): B.Ed English",
+    "Experience (Optional): 4 years",
+    "Gender: Female",
     "",
     "— Filled in by the school —",
-    `Department: ${filled.department}`,
-    `Designation: ${filled.designation}`,
-    `Role: ${filled.role}`,
+    "Department: Academic",
+    "Designation: Class Teacher",
+    "Role: Teacher",
   ].join("\n");
-}
 
-export function renderStudentExample(): string {
-  const filled = {
-    firstName: "Chiamaka",
-    lastName: "Okonkwo",
-    gender: "Female",
-    category: "LOWER BASIC",
-    guardianName: "Ngozi Okonkwo",
-    guardianPhone: "+2348096041250",
-    guardianEmail: "ngozi.okonkwo@gmail.com",
-    assignedClass: "LOWERBASIC 2 B",
-  };
-  return [
+export const renderStudentExample = (): string =>
+  [
     "📋 New Student Admission Form",
     "",
-    `First Name: ${filled.firstName}`,
-    `Last Name: ${filled.lastName}`,
-    `Gender: ${filled.gender}`,
+    "First Name: Chiamaka",
+    "Last Name: Okonkwo",
+    "Gender: Female",
+    "Guardian Relation: Mother",
+    "Guardian Name: Ngozi Okonkwo",
+    "Guardian Phone: +2348096041250",
+    "Guardian Email: ngozi.okonkwo@gmail.com",
     "",
     "— Filled in by the school —",
-    `Category: ${filled.category}`,
-    `Assigned Class: ${filled.assignedClass}`,
-    "",
-    "Guardian Relation: Mother",
-    `Guardian Name: ${filled.guardianName}`,
-    `Guardian Phone: ${filled.guardianPhone}`,
-    `Guardian Email: ${filled.guardianEmail}`,
+    "Category: LOWER BASIC",
+    "Assigned Class: LOWER BASIC 2 B",
   ].join("\n");
-}
