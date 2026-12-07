@@ -14,6 +14,9 @@ import {
   type ActionResult,
 } from "./people-action-context";
 import { ClaimService, AlreadyClaimedError } from "$lib/server/promotions/claim.service";
+import { ResultsRepository } from "$lib/server/repository/result.repo";
+import { StudentRepository } from "$lib/server/repository/student.repo";
+import { canScanStudent } from "$lib/server/people/scan/scan-access";
 import { isAdminOrIt } from "$lib/server/people/people-access";
 import { log } from "$lib/server/audit-log";
 import { pickSourceYear, resolveTargetYear } from "$lib/promotions/year-target";
@@ -333,6 +336,170 @@ export async function transferStudentAction(
     }
     return { ok: false, status: 500, error: "Could not move that pupil" };
   }
+}
+
+/**
+ * Undo a claim, returning the pupil to the pool.
+ *
+ * The inverse of a claim: `ClaimService.release` deletes the target-year record, restores the source
+ * record and drops the promotion row, so the pupil reappears in the pool for someone else to take.
+ *
+ * **Scope: the roster, not the claimant.** A roster can have several teachers assigned to it, and
+ * any of them may demote a pupil on it — they already see that pupil in their own roster, so
+ * demotion is the same power as every other row action. The check is therefore
+ * "is this pupil in a class/section you teach this year", which `canScanStudent` already decides for
+ * every other row action. Enforcing *ownership* instead would be a guess: the schema records
+ * staff→subject assignments, never pupil→staff, so `promoted_by` is the only trace of who claimed
+ * whom, and it is an audit trail rather than an authority.
+ */
+export async function demoteStudentAction(
+  user: AuthUser | null | undefined,
+  form: FormData
+): Promise<ActionResult> {
+  const context = await requireStaff(user);
+  if (!context) return { ok: false, status: 403, error: "Not permitted" };
+
+  const studentId = formNumber(form, "studentId");
+  if (!studentId) return { ok: false, status: 400, error: "Pick a pupil" };
+
+  /** Set only by an administrator who has been shown the marks a force-demote will destroy. */
+  const force = formString(form, "force") === "true";
+
+  const service = new ClaimService(context.provider);
+  const years = await service.listAcademicYears(context.schoolId);
+  const target = resolveTargetYear(years);
+  if (!target.ok) {
+    return { ok: false, status: 400, error: "The active year is not ready" };
+  }
+
+  /**
+   * The pupil's placement **in the year being demoted out of** — that is where the claim record
+   * lives, and the roster the teacher is looking at is that year's roster.
+   *
+   * `getStudentForEdit` rather than a hand-rolled join: it is the same scoped lookup the edit dialog
+   * uses, so demotion and editing cannot disagree about which class a pupil is in.
+   */
+  const placement = await context.provider.getRepo(StudentRepository).getStudentForEdit({
+    studentId,
+    schoolId: context.schoolId,
+    academicId: target.year.id,
+  });
+
+  if (!placement) {
+    // No live record in this year means there is no claim to undo — reporting it as a permission
+    // problem would send the caller hunting for an assignment they may well have.
+    return {
+      ok: false,
+      status: 409,
+      error: "That pupil is not enrolled in the active year, so there is nothing to undo",
+    };
+  }
+
+  const staffId = user?.staffId ?? null;
+  const allowedClassSections =
+    staffId === null
+      ? []
+      : await context.provider
+          .getRepo(ResultsRepository)
+          .getAssignedClassSections({
+            staffId,
+            schoolId: context.schoolId,
+            academicId: target.year.id,
+          });
+
+  const scope = canScanStudent({
+    isManager: isAdminOrIt(user),
+    student: {
+      // `getStudentForEdit` is school-scoped in its WHERE, so a row that comes back is in this school.
+      schoolId: context.schoolId,
+      classId: placement.classId,
+      sectionId: placement.sectionId,
+    },
+    schoolId: context.schoolId,
+    allowedClassSections,
+  });
+
+  if (!scope.ok) {
+    return {
+      ok: false,
+      status: 403,
+      error: "That pupil is not in a class you teach this year",
+    };
+  }
+
+  /**
+   * A pupil with recorded work cannot simply be released.
+   *
+   * Demotion only soft-deactivates the enrolment, so the marks themselves survive — but they are
+   * keyed by `academic_id` and `student_record_id`, and the record they point at stops being
+   * anyone's default. The result is a term's work that no roster can reach. So: refuse by default,
+   * and let only an administrator force it, knowing the work is deleted rather than stranded.
+   *
+   * The counts are returned to the caller so the dialog can name what is at stake instead of asking
+   * "are you sure?" about an unnamed quantity.
+   */
+  const work = await context.provider.getRepo(ResultsRepository).countStudentYearWork({
+    studentId,
+    academicId: target.year.id,
+  });
+  const workTotal = work.marks + work.results + work.ratings + work.attendance + work.remarks;
+
+  if (workTotal > 0) {
+    if (!force) {
+      return {
+        ok: false,
+        status: 409,
+        error:
+          "This pupil already has recorded marks for this year. Only an administrator can force a demotion, and doing so deletes that work.",
+        work,
+      };
+    }
+    if (!isAdminOrIt(user)) {
+      return {
+        ok: false,
+        status: 403,
+        error: "Only an administrator can demote a pupil who already has marks",
+        work,
+      };
+    }
+    // Force is an admin's decision to destroy the work rather than strand it.
+    await context.provider.getRepo(ResultsRepository).purgeStudentYearWork({
+      studentId,
+      academicId: target.year.id,
+    });
+  }
+
+  const result = await service.release({
+    studentId,
+    targetAcademicId: target.year.id,
+  });
+
+  if (!result.ok) {
+    if (result.reason === "wrong-year") {
+      return {
+        ok: false,
+        status: 409,
+        error: "That pupil's latest move was not into this year, so it cannot be undone from here",
+      };
+    }
+    return {
+      ok: false,
+      status: 409,
+      error: "That pupil was not claimed into this year, so there is nothing to undo",
+    };
+  }
+
+  // The audit trail is what settles a dispute; the claim wrote one, so the release must too.
+  await log({
+    schoolId: context.schoolId,
+    actorStaffId: staffId ?? 0,
+    action: "update",
+    entityType: "student",
+    entityId: studentId,
+    after: { releasedFromAcademicId: target.year.id, force: force || undefined },
+  });
+
+  return { ok: true };
 }
 
 /**

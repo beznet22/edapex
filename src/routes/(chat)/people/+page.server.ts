@@ -7,6 +7,7 @@ import {
   deactivateStaffAction,
   setStaffAdminAction,
   transferStudentAction,
+  demoteStudentAction,
   updateParentContactAction,
   updateStaffAction,
 } from "./people-actions";
@@ -70,6 +71,11 @@ export const actions: Actions = {
   },
   transferStudent: async ({ request, locals }) => {
     const result = await transferStudentAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true };
+  },
+  demoteStudent: async ({ request, locals }) => {
+    const result = await demoteStudentAction(locals.user, await request.formData());
     if (!result.ok) return actionFailure(result);
     return { success: true };
   },

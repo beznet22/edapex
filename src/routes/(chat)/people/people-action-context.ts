@@ -11,9 +11,29 @@ import type { AuthUser } from "$lib/types/auth-types";
 export type ActionSuccess = { ok: true };
 
 export function actionFailure(result: ActionFailure) {
-  return fail(result.status, { error: result.error });
+  // `work` rides along when the refusal is about recorded marks, so the dialog can name the figures
+  // instead of asking the caller to confirm an unnamed quantity.
+  return fail(result.status, {
+    error: result.error,
+    ...(result.work === undefined ? {} : { work: result.work }),
+  });
 }
-export type ActionFailure = { ok: false; status: number; error: string };
+
+/** What a pupil has recorded for a year — see `demoteStudentAction`. */
+export type StudentYearWork = {
+  marks: number;
+  results: number;
+  ratings: number;
+  attendance: number;
+  remarks: number;
+};
+
+export type ActionFailure = {
+  ok: false;
+  status: number;
+  error: string;
+  work?: StudentYearWork;
+};
 export type ActionResult = ActionSuccess | ActionFailure;
 
 export type ActionContext = {

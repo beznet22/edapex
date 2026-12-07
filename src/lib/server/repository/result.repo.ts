@@ -318,6 +318,154 @@ export class ResultsRepository extends BaseRepository {
     }, "deleteMarkStore");
   }
 
+  /**
+   * How much recorded work a pupil has in one academic year.
+   *
+   * Demotion is safe for a pupil who has only been claimed — it soft-deactivates the enrolment and
+   * restores the previous year's record. It is **not** safe once marks exist: those rows are keyed by
+   * `academic_id` and `student_record_id`, so releasing the claim strands them against a record that
+   * is no longer anyone's default. This counts what would be lost so the caller can refuse, or ask
+   * for confirmation, instead of discovering it afterwards.
+   *
+   * Counts every table that holds a pupil's assessed work for a year, not just the obvious two —
+   * attendance and ratings are as much a term's work as the marks are.
+   */
+  async countStudentYearWork(params: {
+    studentId: number;
+    academicId: number;
+  }): Promise<{ marks: number; results: number; ratings: number; attendance: number; remarks: number }> {
+    const { studentId, academicId } = params;
+    const count = async (rows: () => Promise<{ id: number | null }[]>): Promise<number> =>
+      (await rows()).length;
+
+    const [marks, results, ratings, attendance, remarks] = await Promise.all([
+      count(() =>
+        this.db
+          .select({ id: schema.smMarkStores.id })
+          .from(schema.smMarkStores)
+          .where(
+            and(
+              eq(schema.smMarkStores.studentId, studentId),
+              eq(schema.smMarkStores.academicId, academicId)
+            )
+          )
+      ),
+      count(() =>
+        this.db
+          .select({ id: schema.smResultStores.id })
+          .from(schema.smResultStores)
+          .where(
+            and(
+              eq(schema.smResultStores.studentId, studentId),
+              eq(schema.smResultStores.academicId, academicId)
+            )
+          )
+      ),
+      count(() =>
+        this.db
+          .select({ id: schema.studentRatings.id })
+          .from(schema.studentRatings)
+          .where(
+            and(
+              eq(schema.studentRatings.studentId, studentId),
+              eq(schema.studentRatings.academicId, academicId)
+            )
+          )
+      ),
+      count(() =>
+        this.db
+          .select({ id: schema.smStudentAttendances.id })
+          .from(schema.smStudentAttendances)
+          .where(
+            and(
+              eq(schema.smStudentAttendances.studentId, studentId),
+              eq(schema.smStudentAttendances.academicId, academicId)
+            )
+          )
+      ),
+      count(() =>
+        this.db
+          .select({ id: schema.teacherRemarks.id })
+          .from(schema.teacherRemarks)
+          .where(
+            and(
+              eq(schema.teacherRemarks.studentId, studentId),
+              eq(schema.teacherRemarks.academicId, academicId)
+            )
+          )
+      ),
+    ]);
+
+    return { marks, results, ratings, attendance, remarks };
+  }
+
+  /**
+   * Delete a pupil's recorded work for one academic year. **Destructive and unrecoverable.**
+   *
+   * Only reachable through an admin's explicit force-demote, after `countStudentYearWork` has told
+   * them what it will cost. Scoped to one pupil and one year so it can never widen into a class or a
+   * school. Deliberately not called from `demoteStudent` — the safe path leaves the rows alone, and
+   * this exists because the alternative to deleting them is stranding them.
+   */
+  async purgeStudentYearWork(params: {
+    studentId: number;
+    academicId: number;
+  }): Promise<{ deleted: number }> {
+    const { studentId, academicId } = params;
+    return this.withErrorHandling(async () => {
+      const scope = { studentId, academicId };
+      const removed = await Promise.all([
+        this.db
+          .delete(schema.smMarkStores)
+          .where(
+            and(
+              eq(schema.smMarkStores.studentId, scope.studentId),
+              eq(schema.smMarkStores.academicId, scope.academicId)
+            )
+          ),
+        this.db
+          .delete(schema.smResultStores)
+          .where(
+            and(
+              eq(schema.smResultStores.studentId, scope.studentId),
+              eq(schema.smResultStores.academicId, scope.academicId)
+            )
+          ),
+        this.db
+          .delete(schema.studentRatings)
+          .where(
+            and(
+              eq(schema.studentRatings.studentId, scope.studentId),
+              eq(schema.studentRatings.academicId, scope.academicId)
+            )
+          ),
+        this.db
+          .delete(schema.smStudentAttendances)
+          .where(
+            and(
+              eq(schema.smStudentAttendances.studentId, scope.studentId),
+              eq(schema.smStudentAttendances.academicId, scope.academicId)
+            )
+          ),
+        this.db
+          .delete(schema.teacherRemarks)
+          .where(
+            and(
+              eq(schema.teacherRemarks.studentId, scope.studentId),
+              eq(schema.teacherRemarks.academicId, scope.academicId)
+            )
+          ),
+      ]);
+
+      return {
+        deleted: removed.reduce(
+          (sum, result) => sum + Number((result as { affectedRows?: number }).affectedRows ?? 0),
+          0
+        ),
+      };
+    }, "purgeStudentYearWork");
+  }
+
   async cleanMarks(params: {
     recordId: number;
     studentId: number;

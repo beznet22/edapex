@@ -32,6 +32,7 @@
     onRepublish,
     onViewError,
     onEdit,
+    onDemote,
     busy = false,
   }: {
     status: ScanUiStatus;
@@ -47,6 +48,8 @@
     onViewError?: () => void;
     /** Opens the student detail dialog. Owned here so the row renders exactly one menu. */
     onEdit?: () => void;
+    /** Returns a claimed pupil to the pool. Omitted when the viewer may not demote. */
+    onDemote?: () => void;
     busy?: boolean;
   } = $props();
 
@@ -130,6 +133,15 @@
           <DropdownMenu.Separator />
           <DropdownMenu.Item class={itemClass} onclick={() => onEdit?.()}>
             View / edit
+          </DropdownMenu.Item>
+        {/if}
+        {#if onDemote}
+          <DropdownMenu.Item
+            class="{itemClass} text-destructive"
+            onclick={() => onDemote?.()}
+            disabled={busy}
+          >
+            Demote to pool
           </DropdownMenu.Item>
         {/if}
       </DropdownMenu.Content>

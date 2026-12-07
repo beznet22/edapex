@@ -8,8 +8,37 @@ import { deserialize } from "$app/forms";
  */
 export type PeopleActionReply =
   | { kind: "success"; data: Record<string, unknown> }
-  | { kind: "failure"; error: string }
+  | {
+      kind: "failure";
+      error: string;
+      /**
+       * Present when a refusal is about recorded work — `demoteStudent` refuses rather than silently
+       * stranding a term's marks, and the dialog needs the figures to name them.
+       */
+      work?: {
+        marks: number;
+        results: number;
+        ratings: number;
+        attendance: number;
+        remarks: number;
+      };
+    }
   | { kind: "error"; error: string };
+
+function workFrom(value: unknown): Extract<PeopleActionReply, { kind: "failure" }>["work"] {
+  if (!isRecord(value)) return undefined;
+  const read = (key: string): number => {
+    const raw = value[key];
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : 0;
+  };
+  return {
+    marks: read("marks"),
+    results: read("results"),
+    ratings: read("ratings"),
+    attendance: read("attendance"),
+    remarks: read("remarks"),
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -40,7 +69,12 @@ export async function submitPeopleAction(
       return { kind: "success", data: isRecord(result.data) ? result.data : {} };
     }
     if (result.type === "failure") {
-      return { kind: "failure", error: messageFrom(result.data, "Could not save") };
+      const work = isRecord(result.data) ? workFrom(result.data.work) : undefined;
+      return {
+        kind: "failure",
+        error: messageFrom(result.data, "Could not save"),
+        ...(work === undefined ? {} : { work }),
+      };
     }
     return { kind: "error", error: messageFrom(result.error, "Could not save") };
   } catch {

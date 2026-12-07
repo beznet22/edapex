@@ -39,6 +39,7 @@
     onviewresult,
     onpublishall,
     onpublishone,
+    ondemote,
     onfilter,
     includeInactive = false,
     publishing = false,
@@ -72,6 +73,8 @@
     onpublishall: () => void;
     /** Publish a single student — the row's own action, never the whole class. */
     onpublishone: (row: StudentRosterRow) => void;
+    /** Omitted when the viewer may not demote — the menu item then does not render at all. */
+    ondemote?: (row: StudentRosterRow) => void;
     onfilter: (patch: { includeInactive: boolean }) => void;
     /** Mirrors the URL filter so the checkbox reflects what the server actually did. */
     includeInactive?: boolean;
@@ -227,6 +230,7 @@
             onRepublish={() => onreview(entry)}
             onViewError={() => onreview(entry)}
             onEdit={() => openDetail(entry)}
+            onDemote={ondemote ? () => ondemote(entry) : undefined}
           />
         {/if}
       </td>
@@ -271,6 +275,7 @@
               onRepublish={() => onreview(entry)}
               onViewError={() => onreview(entry)}
               onEdit={() => openDetail(entry)}
+              onDemote={ondemote ? () => ondemote(entry) : undefined}
             />
           {/if}
 

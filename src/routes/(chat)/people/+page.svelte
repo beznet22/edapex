@@ -21,6 +21,7 @@
   import SelfAssignDialog from "$lib/components/people/self-assign-dialog.svelte";
   import NewYearWizard from "$lib/components/people/new-year-wizard.svelte";
   import StudentCreateDialog from "$lib/components/people/student-create-dialog.svelte";
+  import DemoteStudentDialog from "$lib/components/people/demote-student-dialog.svelte";
   import UnassignedEmptyState from "$lib/components/people/unassigned-empty-state.svelte";
   import { buildPeopleUrl, type PageSize, type PeopleUrlPatch } from "$lib/people/people-url";
   import { submitPeopleAction } from "$lib/components/people/people-action-response";
@@ -368,6 +369,19 @@
     }
   }
 
+  let demoteOpen = $state(false);
+  let demoteRow = $state<StudentRosterRow | null>(null);
+
+  /**
+   * Demotion is the inverse of a claim, and a claim is available to any teacher with a class. The
+   * action itself refuses nothing on ownership, so the row menu follows the same rule: whoever can
+   * see the roster can undo a claim, and `promoted_by` keeps the move traceable.
+   */
+  function handleDemote(row: StudentRosterRow): void {
+    demoteRow = row;
+    demoteOpen = true;
+  }
+
   let reviewOpen = $state(false);
   let reviewRow = $state<StudentRosterRow | null>(null);
   let reviewExamTypeId = $state<number | null>(null);
@@ -562,6 +576,7 @@
               onviewresult={openResult}
               onpublishall={() => void handlePublishAll()}
               onpublishone={(row) => void handlePublishAll(row.id)}
+              ondemote={handleDemote}
               onfilter={handleFilter}
               includeInactive={rosterFilters?.includeInactive ?? false}
               publishing={publishBusy}
@@ -639,6 +654,16 @@
     sourceYearTitle={data.academic.title}
   />
 {/if}
+<DemoteStudentDialog
+  bind:open={demoteOpen}
+  studentId={demoteRow?.id ?? null}
+  canForce={data.canManage}
+  studentName={demoteRow?.fullName ?? ""}
+  className={demoteRow
+    ? [demoteRow.className, demoteRow.sectionName].filter(Boolean).join(" · ")
+    : ""}
+/>
+
 <StudentCreateDialog
   bind:open={newStudentOpen}
   oncreated={() => void invalidateAll()}
