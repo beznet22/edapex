@@ -99,6 +99,8 @@
   let uploadClass = $state("");
   let uploadSection = $state("");
   let uploadFiles = $state<File[]>([]);
+  /** Skip the class pickers and send everything to the sorting queue. */
+  let uploadUnplaced = $state(false);
   let moveTarget = $state<PoolPhoto | null>(null);
   let moveClass = $state("");
   let moveSection = $state("");
@@ -174,19 +176,44 @@
     fileInput?.click();
   }
 
+  /**
+   * Photos being uploaded, shown before the server has answered.
+   *
+   * A folder of 40 photos takes a while to compress and send, and an empty grid for that long reads
+   * as a failure. Each entry holds a local object URL so the tile paints immediately; the list is
+   * cleared and reconciled against the server's answer when the request settles.
+   */
+  let optimistic = $state<{ id: string; url: string; name: string }[]>([]);
+
+  function clearOptimistic(): void {
+    for (const entry of optimistic) URL.revokeObjectURL(entry.url);
+    optimistic = [];
+  }
+
   async function upload(files: FileList | null): Promise<void> {
     if (!files || files.length === 0) return;
-    const key = keyFor(uploadClass, uploadSection);
+    const key = uploadUnplaced ? "unplaced" : keyFor(uploadClass, uploadSection);
     if (!key) {
       toast.error("Choose a class and section first");
       return;
     }
-    const [classId, sectionId] = key.split("-");
     busy = "upload";
+
+    optimistic = Array.from(files).map((file, index) => ({
+      id: `${Date.now()}-${index}`,
+      url: URL.createObjectURL(file),
+      name: file.name,
+    }));
+
     try {
       const payload = new FormData();
-      payload.set("classId", classId);
-      payload.set("sectionId", sectionId);
+      if (uploadUnplaced) {
+        payload.set("unplaced", "1");
+      } else {
+        const [classId, sectionId] = key.split("-");
+        payload.set("classId", classId);
+        payload.set("sectionId", sectionId);
+      }
 
       /**
        * Compress here, not on the server.
@@ -208,11 +235,13 @@
         return;
       }
       toast.success(body.message ?? "Photos added");
+      uploadOpen = false;
       await load();
     } catch {
       toast.error("Upload failed");
     } finally {
       busy = null;
+      clearOptimistic();
       if (fileInput) fileInput.value = "";
     }
   }
@@ -289,7 +318,14 @@
       toast.error("Pick a pupil");
       return;
     }
+    const claimed = claimTarget;
     busy = "claim";
+    // A claimed photo leaves the pool, so removing the tile immediately is not a guess — it is the
+    // outcome. Restored below if the write is refused.
+    pools = pools.map((pool) => ({
+      ...pool,
+      photos: pool.photos.filter((photo) => photo.contentHash !== claimed.contentHash),
+    }));
     try {
       const response = await fetch("/api/photos/claim", {
         method: "POST",
@@ -306,6 +342,7 @@
       };
       if (!response.ok || !body.success) {
         toast.error(body.message ?? "Could not claim that photo");
+        await load();
         return;
       }
       toast.success("Photo claimed");
@@ -352,7 +389,8 @@
 {#snippet uploadFooter()}
   <Button variant="outline" onclick={() => (uploadOpen = false)}>Cancel</Button>
   <Button
-    disabled={busy === "upload" || uploadClass === "" || uploadSection === ""}
+    disabled={busy === "upload" ||
+      (!uploadUnplaced && (uploadClass === "" || uploadSection === ""))}
     onclick={() => fileInput?.click()}
   >
     {busy === "upload" ? "Uploading…" : "Choose photos"}
@@ -381,7 +419,30 @@
 {/snippet}
 
 {#snippet uploadBody()}
-  <div class="grid gap-3 sm:grid-cols-2">
+  <!--
+    Unplaced first, because it is the escape hatch for the case that actually happens: a folder of
+    photos with no class attached. Ticking it disables the pickers rather than hiding them, so the
+    choice stays visible and reversible.
+  -->
+  <label
+    class="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-card p-3"
+  >
+    <input
+      type="checkbox"
+      class="mt-0.5 size-4 shrink-0"
+      checked={uploadUnplaced}
+      onchange={(event) => (uploadUnplaced = event.currentTarget.checked)}
+    />
+    <span class="min-w-0">
+      <span class="block text-sm font-medium text-foreground">Upload as unplaced</span>
+      <span class="block text-pretty text-xs text-muted-foreground">
+        Use this when you do not know the class. The photos wait in the Unplaced queue, where anyone
+        can file them or claim them for a pupil.
+      </span>
+    </span>
+  </label>
+
+  <div class="grid gap-3 sm:grid-cols-2 {uploadUnplaced ? 'opacity-50' : ''}">
     <label class="flex min-w-0 flex-col gap-1">
       <span class="text-xs font-medium text-muted-foreground">Class</span>
       <PeopleSelect
@@ -392,6 +453,7 @@
           label: c.className ?? `Class ${c.classId}`,
         }])).values()]}
         placeholder="Select class"
+        disabled={uploadUnplaced}
         onchange={(next) => {
           uploadClass = next;
           uploadSection = "";
@@ -410,7 +472,7 @@
             label: c.sectionName ?? `Section ${c.sectionId}`,
           }))}
         placeholder="Select section"
-        disabled={uploadClass === ""}
+        disabled={uploadUnplaced || uploadClass === ""}
         onchange={(next) => (uploadSection = next)}
       />
     </label>
@@ -467,7 +529,7 @@
     <div class="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
       <Spinner class="size-4" /> Loading photos…
     </div>
-  {:else if visiblePools.length === 0}
+  {:else if visiblePools.length === 0 && optimistic.length === 0}
     <div class="rounded-2xl border border-border bg-card p-10 text-center">
       <div
         class="mx-auto flex size-12 items-center justify-center rounded-full bg-muted/60"
@@ -482,6 +544,43 @@
       </p>
     </div>
   {:else}
+    {#if busy === "upload" && optimistic.length > 0}
+      <section class="space-y-3">
+        <div class="flex min-w-0 items-center gap-2">
+          <h3 class="text-sm font-semibold text-foreground">Uploading</h3>
+          <span
+            class="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground"
+          >
+            {optimistic.length}
+          </span>
+          <Spinner class="size-3.5 text-muted-foreground" />
+        </div>
+        <ul class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          {#each optimistic as entry (entry.id)}
+            <li class="overflow-hidden rounded-2xl border border-border bg-card">
+              <div class="relative aspect-square overflow-hidden bg-muted/40">
+                <img
+                  src={entry.url}
+                  alt={entry.name}
+                  class="size-full object-cover opacity-60"
+                />
+                <!-- Local preview: the bytes exist, the server has not confirmed them yet. -->
+                <div class="absolute inset-0 flex items-center justify-center">
+                  <Spinner class="size-5 text-foreground" />
+                </div>
+              </div>
+              <div class="space-y-0.5 p-2.5">
+                <p class="truncate text-xs font-medium text-foreground" title={entry.name}>
+                  {entry.name}
+                </p>
+                <p class="text-[11px] text-muted-foreground">Uploading…</p>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
     {#each visiblePools as pool (pool.key)}
       <section class="space-y-3">
         <div class="flex min-w-0 items-center justify-between gap-2">

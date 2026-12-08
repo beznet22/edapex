@@ -37,9 +37,20 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
   const form = await request.formData().catch(() => null);
   if (!form) return json({ ok: false, error: "Send photos as a form upload" }, { status: 400 });
 
+  /**
+   * A class, or `unplaced`.
+   *
+   * Admins routinely receive a folder of photos with no idea which class each belongs to — a batch
+   * from a photographer, or a set handed over at the gate. Refusing those would mean they cannot be
+   * uploaded at all, so `unplaced` is an accepted target and the photos wait in the sorting queue.
+   */
+  const wantsUnplaced = form.get("unplaced") === "1";
   const classId = Number(form.get("classId"));
   const sectionId = Number(form.get("sectionId"));
-  if (!Number.isInteger(classId) || classId <= 0 || !Number.isInteger(sectionId) || sectionId <= 0) {
+  if (
+    !wantsUnplaced &&
+    (!Number.isInteger(classId) || classId <= 0 || !Number.isInteger(sectionId) || sectionId <= 0)
+  ) {
     return json({ ok: false, error: "Choose a class and section first" }, { status: 400 });
   }
 
@@ -83,16 +94,21 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
     return json({ ok: false, error: "No active academic year" }, { status: 400 });
   }
 
-  const classes = await new ClaimService(provider).listClassSections({ schoolId, academicId });
-  const valid = classes.some(
-    (option) => option.classId === classId && option.sectionId === sectionId
-  );
-  if (!valid) {
-    return json(
-      { ok: false, error: "That class and section are not active this year" },
-      { status: 400 }
+  // Only a class target needs validating; `unplaced` has nothing to check against.
+  if (!wantsUnplaced) {
+    const classes = await new ClaimService(provider).listClassSections({ schoolId, academicId });
+    const valid = classes.some(
+      (option) => option.classId === classId && option.sectionId === sectionId
     );
+    if (!valid) {
+      return json(
+        { ok: false, error: "That class and section are not active this year" },
+        { status: 400 }
+      );
+    }
   }
+
+  const poolKey = wantsUnplaced ? "unplaced" : `${classId}-${sectionId}`;
 
   let stored = 0;
   const skipped: string[] = [];
@@ -122,7 +138,7 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 
     await writePoolPhoto({
       schoolId,
-      key: `${classId}-${sectionId}`,
+      key: poolKey,
       contentHash,
       ext,
       bytes,
@@ -133,7 +149,7 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
   }
 
   console.log(
-    `[photos:upload] user=${locals.user.id} class=${classId}/${sectionId} stored=${stored} skipped=${skipped.length}`
+    `[photos:upload] user=${locals.user.id} pool=${poolKey} stored=${stored} skipped=${skipped.length}`
   );
 
   return json(
@@ -144,7 +160,7 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
       message:
         stored === 0
           ? "No usable photos in that selection"
-          : `${stored} photo${stored === 1 ? "" : "s"} added to the pool`,
+          : `${stored} photo${stored === 1 ? "" : "s"} added${wantsUnplaced ? " as unplaced" : " to the pool"}`,
     },
     { headers: { "cache-control": "no-store" } }
   );
