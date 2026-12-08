@@ -5,7 +5,15 @@ import { getDatabase } from "$lib/server/db";
 import { createTenantContext } from "$lib/server/mastra/tenant-context";
 import { StudentRepository } from "$lib/server/repository/student.repo";
 import { ResultsRepository } from "$lib/server/repository/result.repo";
-import { readPoolPhoto, removePoolPhoto } from "$lib/server/photos/pool";
+import { readPoolPhoto, removePoolPhoto, writePoolPhoto } from "$lib/server/photos/pool";
+import {
+  claimedPhotoExists,
+  claimedPhotoPath,
+  discardClaimedPhoto,
+  recordClaimOrigin,
+  releaseClaimedPhoto,
+} from "$lib/server/photos/claim-origin";
+import { readFile } from "node:fs/promises";
 import { resolvePhotoClasses } from "$lib/server/photos/scope";
 import { STATIC_DIR } from "$lib/constants";
 
@@ -118,6 +126,28 @@ export const POST: RequestHandler = async ({ request, locals }) => {
   const photo = await readPoolPhoto({ schoolId, key: poolKey, hash: contentHash, ext });
   if (!photo) throw error(404, "That photo is no longer in the pool");
 
+  /**
+   * Release whatever this pupil already had, before replacing it.
+   *
+   * Re-claiming is how a mistake is corrected: the wrong photo is found, the right one claimed. The
+   * wrong one must go back where it came from, or it is stranded in `uploads/students/` with
+   * nothing referencing it — which is what made a mis-claim unrecoverable.
+   *
+   * Best-effort and deliberately quiet: a pupil whose previous photo has no recorded origin simply
+   * has nothing to return, and that must not block the claim they are trying to make.
+   */
+  const previousAcademicId =
+    tenant.academicId ??
+    (await new ResultsRepository(db, tenant).getActiveAcademicYear())?.id ??
+    null;
+  const previous =
+    previousAcademicId === null
+      ? null
+      : await studentRepo
+          .getStudentForEdit({ studentId, schoolId, academicId: previousAcademicId })
+          .then((row) => row?.studentPhoto ?? null)
+          .catch(() => null);
+
   // The bytes are already in hand from the lookup, so this is a write rather than a second read.
   const destDir = path.join(STATIC_DIR, "uploads", "students");
   await mkdir(destDir, { recursive: true });
@@ -135,6 +165,29 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
   // Only now is the photo gone from the pool: the pupil record points at it first.
   await removePoolPhoto({ schoolId, key: poolKey, contentHash, ext });
+
+  /**
+   * Record where this came from, so it can be returned if it turns out to be the wrong photo.
+   * Written before the previous photo is released, so this claim is already recoverable either way.
+   */
+  await recordClaimOrigin({
+    photoUrl,
+    poolKey,
+    contentHash,
+    ext,
+    studentId,
+    claimedBy: locals.user.staffId ?? 0,
+  });
+
+  if (previous && previous !== photoUrl) {
+    await releaseClaimedPhoto({
+      photoUrl: previous,
+      schoolId,
+      studentRepo,
+      studentId,
+      uploadedBy: locals.user.staffId ?? 0,
+    }).catch(() => undefined);
+  }
 
   console.log(
     `[photos:claim] user=${locals.user.id} pool=${poolKey} student=${studentId}`

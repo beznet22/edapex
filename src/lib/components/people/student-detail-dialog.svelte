@@ -27,6 +27,7 @@
   let saving = $state(false);
   let savedAt = $state<number | null>(null);
   let uploading = $state(false);
+  let returning = $state(false);
 
   let form = $state<StudentEditForm>({
     firstName: "",
@@ -229,6 +230,37 @@
     const file = target.files?.[0];
     if (file) void uploadPhoto(file);
   }
+
+  /**
+   * Returns this pupil's photo to the pool it was claimed from.
+   *
+   * The server refuses when no origin was recorded — a photo claimed before that was tracked — so
+   * the message says that plainly rather than pretending to move something.
+   */
+  async function returnPhoto(): Promise<void> {
+    if (!detail) return;
+    returning = true;
+    error = null;
+    try {
+      const response = await fetch("/api/photos/release", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ studentId: detail.id }),
+      });
+      const body = (await response.json()) as { ok?: boolean; message?: string; error?: string };
+      if (!response.ok || !body.ok) {
+        error = body.error ?? "Could not return that photo";
+        return;
+      }
+      toast.success(body.message ?? "Photo returned");
+      detail = { ...detail, studentPhoto: null };
+      onupdated?.();
+    } catch {
+      error = "Could not return that photo";
+    } finally {
+      returning = false;
+    }
+  }
 </script>
 
 <DialogShell
@@ -265,6 +297,23 @@
             >
               {uploading ? "Uploading…" : "Change photo"}
             </Button>
+            {#if detail.studentPhoto}
+              <!--
+                Only shown when a photo exists. A photo claimed from the pool can be put back where
+                it came from, which is how a mis-claim is corrected: the wrong one returns to its
+                pool and the right one is claimed in its place.
+              -->
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                class="text-muted-foreground"
+                disabled={uploading || returning}
+                onclick={returnPhoto}
+              >
+                {returning ? "Returning…" : "Return to pool"}
+              </Button>
+            {/if}
             <p class="text-xs text-muted-foreground">JPEG, PNG or WebP, ≤5 MB</p>
             <input
               bind:this={fileInput}
