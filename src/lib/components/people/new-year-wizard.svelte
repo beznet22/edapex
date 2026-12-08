@@ -39,7 +39,6 @@
     graduated: number;
     repeated: number;
     skipped: number;
-    upperBasicSubjects: { created: string[]; reused: string[] };
   } | null>(null);
 
   /** Seed the year fields from the source year. Called once, and by "Start over". */
@@ -149,11 +148,6 @@
           graduated,
           repeated,
           skipped,
-          upperBasicSubjects:
-            (reply.data.upperBasicSubjects as { created: string[]; reused: string[] }) ?? {
-              created: [],
-              reused: [],
-            },
         };
         toast.info("Dry run complete — nothing was written");
         return;
@@ -312,17 +306,6 @@
               <li>Structure, assignments and terms would be created</li>
               <li>{dryResult.promoted + dryResult.repeated + dryResult.graduated + dryResult.skipped} pupils left untouched</li>
             </ul>
-            {#if dryResult.upperBasicSubjects.created.length > 0}
-              <p class="mt-2 text-muted-foreground">
-                Would create {dryResult.upperBasicSubjects.created.length} new subject(s):
-                <span class="text-foreground">{dryResult.upperBasicSubjects.created.join(", ")}</span>
-              </p>
-            {/if}
-            {#if dryResult.upperBasicSubjects.reused.length > 0}
-              <p class="mt-1 text-xs text-muted-foreground">
-                Reusing existing: {dryResult.upperBasicSubjects.reused.join(", ")}
-              </p>
-            {/if}
           </div>
         {/if}
 

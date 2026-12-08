@@ -291,7 +291,6 @@ export const actions: Actions = {
       structure: result.structure,
       assignments: result.assignments,
       dryRun: result.dryRun,
-      upperBasicSubjects: result.upperBasicSubjects,
     };
   },
 };

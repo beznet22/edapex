@@ -227,5 +227,34 @@ FROM (
          ), 'n/a — table missing'),
          1,
          'e-counter rows'
+
+  UNION ALL
+  -- A class can be paired with a section row while its offerings hang off a *different* section row
+  -- with the same name — the duplicate-section bug from the UPPER BASIC 7 step of the New year
+  -- wizard. `getClassSections` keys on the pair, so such a class is invisible in the onboarding
+  -- picker, timetable, attendance and marks despite existing and being active.
+  --
+  -- Repaired by 2026_12_08_upper_basic_section_repair.sql. Expect 0. Any non-zero row names the
+  -- class to look at.
+  SELECT 3, 'precondition', 'classes paired with a section holding none of their offerings  [want 0]',
+         CAST(COUNT(*) AS CHAR),
+         1,
+         'f-orphan pairings'
+    FROM (
+      SELECT cs.id
+        FROM sm_class_sections cs
+       WHERE cs.active_status = 1
+         AND NOT EXISTS (
+           SELECT 1 FROM sm_assign_subjects a
+            WHERE a.class_id = cs.class_id AND a.section_id = cs.section_id
+              AND a.academic_id = cs.academic_id AND a.active_status = 1
+         )
+         AND EXISTS (
+           SELECT 1 FROM sm_assign_subjects a2
+            WHERE a2.class_id = cs.class_id AND a2.academic_id = cs.academic_id
+              AND a2.active_status = 1
+         )
+       GROUP BY cs.id
+    ) orphan_pairs
 ) AS checks
 ORDER BY section_order, ok_order, tiebreak;

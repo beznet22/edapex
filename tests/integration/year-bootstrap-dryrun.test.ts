@@ -88,10 +88,13 @@ describe("dry run", () => {
     expect(result.structure.classes).toBe(11);
     expect(result.structure.chatGroups).toBeGreaterThan(0);
     expect(result.structure.examSetups).toBeGreaterThan(0);
-    expect(result.upperBasicSubjects.created.sort()).toEqual(
-      ["HISTORY", "INT. SCI", "PVS"].sort()
-    );
-    expect(result.upperBasicSubjects.reused).toHaveLength(8);
+    /**
+     * UPPER BASIC 7 is created as a rung — class, sections, category — with **no subjects**. It used
+     * to seed eleven guessed ones; those are gone because subjects are now added through the same
+     * flow as every other class. What must hold is that the class has sections that are *pairable*
+     * with its offerings, which is the bug this replaced.
+     */
+    expect(result.structure.subjects).toBe(0);
 
     // And nothing survived.
     const after = {
@@ -216,7 +219,9 @@ describe("dry run", () => {
     expect(result.structure.classes).toBe(11);
     expect(result.structure.chatGroups).toBeGreaterThan(0);
     expect(result.structure.examSetups).toBeGreaterThan(0);
-    expect(result.upperBasicSubjects.created.sort()).toEqual(["HISTORY", "INT. SCI", "PVS"].sort());
+    // UPPER BASIC 7 is a rung with no seeded subjects; the section-pairing guarantee is asserted
+    // in the promote-mode case above.
+    expect(result.structure.subjects).toBe(0);
 
     // And the rollback means nothing survived anyway.
     expect((await db.select().from(studentRecords)).length).toBe(recordsBefore);

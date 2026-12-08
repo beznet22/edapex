@@ -124,8 +124,6 @@ export interface RunBootstrapResult {
   dryRun: boolean;
   /** What the run was asked to do. `"structure-only"` never touches `student_records`. */
   mode: "structure-only" | "promote";
-  /** UPPER BASIC 7 subject handling, so a guess can be corrected before a real run. */
-  upperBasicSubjects: { created: string[]; reused: string[] };
 }
 
 /**
@@ -406,7 +404,6 @@ export class YearBootstrapService {
       // 3. UPPER BASIC 7 — the forward-only class the school adds this year. Skipped entirely if
       //    a previous run already created it, so a re-run cannot duplicate the class or its
       //    offerings.
-      let upperBasicSubjects: { created: string[]; reused: string[] } = { created: [], reused: [] };
       const existingTargetClasses = await this.repo.listClasses(
         targetAcademicId,
         tx as MySQLDrizzleClient
@@ -415,7 +412,7 @@ export class YearBootstrapService {
         (row) => normalizeClassName(row.className) === UPPER_BASIC_CLASS_NAME
       );
       if (input.createUpperBasic && !upperBasicExists) {
-        upperBasicSubjects = await this.createUpperBasic({
+        await this.createUpperBasic({
           schoolId,
           targetAcademicId,
           actorId: actorStaffId,
@@ -573,7 +570,6 @@ export class YearBootstrapService {
         assignments,
         dryRun: input.dryRun === true,
         mode: input.mode ?? "structure-only",
-        upperBasicSubjects,
       };
 
       /**
@@ -608,13 +604,28 @@ export class YearBootstrapService {
     });
   }
 
-  /** The UPPER BASIC class with sections A–C and its 11 subjects, all in the target year. */
+  /**
+   * The UPPER BASIC 7 rung: the class, its sections, and its student category.
+   *
+   * **Sections are looked up by name, never inserted blindly.** The first version inserted a fresh
+   * row for every name in `UPPER_BASIC_SECTIONS`, which on a year that already had A/B/C produced a
+   * second set. The class was then paired with the new rows while its offerings were written against
+   * the old ones, so `getClassSections` — which keys on the *pair* — saw a class with no subjects and
+   * dropped it. The class existed, was marked active, and was invisible everywhere. Repaired by
+   * `scripts/sql/2026_12_08_upper_basic_section_repair.sql`; this is the fix that stops it recurring.
+   *
+   * **It no longer seeds the eleven log-book subjects.** Those were guesses (`INT. SCI`, `PVS` and
+   * `HISTORY` appear nowhere else in the catalogue), and subjects can now be added by an admin or the
+   * teacher themselves through the onboarding wizard. Seeding them here duplicated that path and
+   * forced the school to correct guesses it never asked for. The class is created empty and filled
+   * through the same flow as every other class.
+   */
   private async createUpperBasic(params: {
     schoolId: number;
     targetAcademicId: number;
     actorId: number;
     tx: MySQLDrizzleClient;
-  }): Promise<{ created: string[]; reused: string[] }> {
+  }): Promise<void> {
     const { schoolId, targetAcademicId, actorId, tx } = params;
 
     const [classInsert] = await tx
@@ -630,113 +641,58 @@ export class YearBootstrapService {
       .$returningId();
 
     for (const sectionName of UPPER_BASIC_SECTIONS) {
-      const [sectionInsert] = await tx
-        .insert(smSections)
-        .values({
-          sectionName,
-          activeStatus: 1,
-          schoolId,
-          academicId: targetAcademicId,
-          createdBy: actorId,
-          updatedBy: actorId,
-        })
-        .$returningId();
-      await tx.insert(smClassSections).values({
-        classId: classInsert.id,
-        sectionId: sectionInsert.id,
-        activeStatus: 1,
-        schoolId,
-        academicId: targetAcademicId,
-      });
-    }
-
-    /**
-     * The clone in stage 1 copies the *source* year's subjects. Most of the log book's eleven
-     * columns are those same subjects under a different code spelling, so they are reused rather
-     * than duplicated. Only the subjects that appear nowhere in the catalogue are created.
-     *
-     * Matching order matters:
-     *   1. by `existingName` — the authoritative "this subject already exists" signal
-     *   2. by normalised code — catches a catalogue row whose name was spelled differently
-     *   3. otherwise create, using the guessed name
-     */
-    const existing = await tx
-      .select({ id: smSubjects.id, code: smSubjects.subjectCode, name: smSubjects.subjectName })
-      .from(smSubjects)
-      .where(eq(smSubjects.academicId, targetAcademicId));
-
-    const byCode = new Map<string, number>();
-    const byName = new Map<string, number>();
-    for (const row of existing) {
-      const code = normalizeSubjectCode(row.code);
-      if (code !== "" && !byCode.has(code)) byCode.set(code, row.id);
-      const name = normalizeSubjectName(row.name);
-      if (name !== "" && !byName.has(name)) byName.set(name, row.id);
-    }
-
-    const subjectIds: number[] = [];
-    const created: string[] = [];
-    const reused: string[] = [];
-    for (const subject of UPPER_BASIC_SUBJECTS) {
-      const nameKey = normalizeSubjectName(subject.existingName);
-      const byExistingName = nameKey === "" ? undefined : byName.get(nameKey);
-      const bySubjectCode = byCode.get(normalizeSubjectCode(subject.code));
-      const found = byExistingName ?? bySubjectCode;
-
-      if (found !== undefined) {
-        reused.push(subject.code);
-        subjectIds.push(found);
-        continue;
-      }
-
-      const [inserted] = await tx
-        .insert(smSubjects)
-        .values({
-          subjectName: subject.name,
-          subjectCode: subject.code,
-          subjectType: "T",
-          activeStatus: 1,
-          schoolId,
-          academicId: targetAcademicId,
-          createdBy: actorId,
-          updatedBy: actorId,
-        })
-        .$returningId();
-      byCode.set(normalizeSubjectCode(subject.code), inserted.id);
-      byName.set(normalizeSubjectName(subject.name), inserted.id);
-      created.push(subject.code);
-      subjectIds.push(inserted.id);
-    }
-
-    // Create the offerings so teachers can be assigned. `teacher_id` stays NULL — an offering.
-    for (const sectionName of UPPER_BASIC_SECTIONS) {
-      const [section] = await tx
+      // Reuse the section the clone already created for this year. Inserting a second `A` is what
+      // broke the pairing in the first place.
+      const [existing] = await tx
         .select({ id: smSections.id })
         .from(smSections)
         .where(
           and(
             eq(smSections.academicId, targetAcademicId),
-            eq(smSections.sectionName, sectionName)
+            eq(smSections.schoolId, schoolId),
+            eq(smSections.sectionName, sectionName),
+            eq(smSections.activeStatus, 1)
           )
         )
         .limit(1);
-      if (!section) continue;
-      for (const subjectId of subjectIds) {
-        await tx.insert(smAssignSubjects).values({
-          teacherId: null,
-          classId: classInsert.id,
-          sectionId: section.id,
-          subjectId,
-          activeStatus: 1,
-          schoolId,
-          academicId: targetAcademicId,
-          createdBy: actorId,
-          updatedBy: actorId,
-        });
-      }
-    }
 
-    return { created, reused };
+      const sectionId =
+        existing?.id ??
+        (
+          await tx
+            .insert(smSections)
+            .values({
+              sectionName,
+              activeStatus: 1,
+              schoolId,
+              academicId: targetAcademicId,
+              createdBy: actorId,
+              updatedBy: actorId,
+            })
+            .$returningId()
+        )[0].id;
+
+      const [alreadyPaired] = await tx
+        .select({ id: smClassSections.id })
+        .from(smClassSections)
+        .where(
+          and(
+            eq(smClassSections.classId, classInsert.id),
+            eq(smClassSections.sectionId, sectionId)
+          )
+        )
+        .limit(1);
+
+      if (alreadyPaired) continue;
+
+      await tx.insert(smClassSections).values({
+        classId: classInsert.id,
+        sectionId,
+        activeStatus: 1,
+        schoolId,
+        academicId: targetAcademicId,
+      });
+    }
   }
 
   /** One global category row — readers ignore `academic_id`, so the name must stay unique. */
