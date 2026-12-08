@@ -1,102 +1,104 @@
+import { json, error, type RequestHandler } from "@sveltejs/kit";
+import path from "node:path";
+import { mkdir, writeFile, unlink } from "node:fs/promises";
+import { getDatabase } from "$lib/server/db";
+import { createTenantContext } from "$lib/server/mastra/tenant-context";
+import { StudentRepository } from "$lib/server/repository/student.repo";
+import { readPoolPhoto, removePoolPhoto } from "$lib/server/photos/pool";
+import { resolvePhotoClasses } from "$lib/server/photos/scope";
+import { STATIC_DIR } from "$lib/constants";
+
 /**
- * Claim endpoint — move a photo from `<yearRoot>/shared/photos/<hash>.<ext>`
- * to `static/uploads/students/<hash>.<ext>` and persist the URL to
- * `sm_students.studentPhoto`.
+ * Claim a pool photo for a pupil.
  *
- * Authorization: any authenticated staff whose `TenantContext.classId` and
- * `sectionId` match the student's record. The student must already be in
- * the active class roster (`StudentRepository.getStudentsByClassSection`)
- * so a teacher can only claim photos for their own students.
+ * The move is what makes a photo unclaimable twice: it leaves the pool and becomes the pupil's
+ * `studentPhoto`. There is no "reserved" state to get stuck in.
  *
- * Failure semantics: if the DB update fails, the copied file is removed
- * so we never leave a `static/uploads/students/<hash>` file without a
- * matching `sm_students.studentPhoto` row pointing at it.
+ * Three checks, in order of how cheap they are to fail:
+ *   1. the caller may see this class's pool at all (roster, or admin);
+ *   2. the pupil is on that **specific** class's roster — seeing a class is not the same as being
+ *      allowed to assign any pupil in the school to one of its photos;
+ *   3. the photo is really in that pool.
+ *
+ * If the database update fails the copied file is removed, so a photo is never left in
+ * `static/uploads/students/` with nothing pointing at it.
  */
-import { json, error, type RequestHandler } from '@sveltejs/kit';
-import path from 'node:path';
-import { resolveTenantWorkspace, sharedPhotosDir } from '$lib/server/workspace';
-import { ALLOWED_DESIGNATIONS } from '$lib/types/sms-types';
-import { getDatabase } from '$lib/server/db';
-import { StudentRepository } from '$lib/server/repository/student.repo';
-import { STATIC_DIR } from '$lib/constants';
 
 type ClaimBody = {
+  /** `/api/photos/pool-file/<classId>-<sectionId>/<hash>.<ext>` */
   url?: unknown;
   studentId?: unknown;
+  classId?: unknown;
+  sectionId?: unknown;
 };
 
-const PHOTO_URL_RE = /^\/api\/file\/shared\/photos\/([a-f0-9]{16,128})\.([a-z0-9]+)$/i;
+const POOL_URL_RE = /^\/api\/photos\/pool-file\/(\d+)-(\d+)\/([a-f0-9]{16,128})\.([a-z0-9]+)$/i;
 
-export const POST: RequestHandler = async ({ request, locals, cookies }) => {
-  if (!locals.user) throw error(401, 'Unauthorized');
+export const POST: RequestHandler = async ({ request, locals }) => {
+  if (!locals.user) throw error(401, "Not signed in");
 
   const body = (await request.json().catch(() => ({}))) as ClaimBody;
-  const url = typeof body.url === 'string' ? body.url : '';
-  const studentId = typeof body.studentId === 'number' ? body.studentId : NaN;
-  if (!url || !Number.isFinite(studentId) || studentId <= 0) {
-    throw error(400, 'url and studentId are required');
-  }
+  const url = typeof body.url === "string" ? body.url : "";
+  const studentId = typeof body.studentId === "number" ? body.studentId : Number(body.studentId);
 
-  const match = url.match(PHOTO_URL_RE);
-  if (!match) {
-    throw error(400, 'url must look like /api/file/shared/photos/<hash>.<ext>');
-  }
-  const [, contentHash, ext] = match;
-  const safeExt = ext.toLowerCase();
+  const match = url.match(POOL_URL_RE);
+  if (!match) throw error(400, "Pick a photo from the pool");
+  if (!Number.isInteger(studentId) || studentId <= 0) throw error(400, "Pick a pupil");
 
-  const { tenant } = await resolveTenantWorkspace({
-    schoolId: locals.user.schoolId ?? 1,
-    userId: locals.user.id ?? 1,
-    staffId: (locals.user as { staffId?: number })?.staffId,
-    designationId: (locals.user as { designationId?: number })?.designationId ?? ALLOWED_DESIGNATIONS.IT,
-    selectedClassCookie: cookies.get('selected-class'),
-  });
+  const [, classRaw, sectionRaw, contentHash, extRaw] = match;
+  const poolKey = `${classRaw}-${sectionRaw}`;
+  const classId = Number(classRaw);
+  const sectionId = Number(sectionRaw);
+  const ext = extRaw.toLowerCase();
 
-  if (!tenant.staffId || !tenant.classId || !tenant.sectionId) {
-    throw error(403, 'Only staff assigned to a class can claim photos');
-  }
-
-  // 1. Verify source exists at the year root
-  const fsModule = await import('node:fs/promises');
-  const sourceDir = sharedPhotosDir(tenant);
-  const sourcePath = path.join(sourceDir, `${contentHash}.${safeExt}`);
-  try {
-    await fsModule.access(sourcePath);
-  } catch {
-    throw error(404, 'Source photo not found in shared/photos/');
-  }
-
-  // 2. Verify the student is in the teacher's active class roster
+  const schoolId = locals.user.schoolId ?? 1;
   const db = await getDatabase();
-  const studentRepo = new StudentRepository(db, tenant);
-  const roster = await studentRepo.getStudentsByClassSection({
-    classId: tenant.classId,
-    sectionId: tenant.sectionId,
+  const tenant = createTenantContext({
+    schoolId,
+    userId: locals.user.id,
+    staffId: locals.user.staffId,
   });
-  if (!roster?.some((s) => s.id === studentId)) {
-    throw error(403, 'Student is not in your class roster');
+
+  // 1. May this viewer touch this class's pool at all?
+  const allowed = await resolvePhotoClasses({ db, user: locals.user, tenant });
+  if (
+    allowed !== null &&
+    !allowed.some((option) => option.classId === classId && option.sectionId === sectionId)
+  ) {
+    throw error(403, "That photo is not in one of your classes");
   }
 
-  // 3. Copy the photo to static/uploads/students/
-  const destDir = path.join(STATIC_DIR, 'uploads', 'students');
-  await fsModule.mkdir(destDir, { recursive: true } as Parameters<typeof fsModule.mkdir>[1]);
-  const destPath = path.join(destDir, `${contentHash}.${safeExt}`);
-  await fsModule.copyFile(sourcePath, destPath);
+  // 2. Is the pupil on *this* class's roster?
+  const studentRepo = new StudentRepository(db, tenant);
+  const roster = await studentRepo.getStudentsByClassSection({ classId, sectionId });
+  const pupil = roster?.find((student) => student.id === studentId);
+  if (!pupil) throw error(403, "That pupil is not in this class");
 
-  // 4. Update sm_students.studentPhoto
-  const photoUrl = `/uploads/students/${contentHash}.${safeExt}`;
+  // 3. Is the photo really there?
+  const photo = await readPoolPhoto({ schoolId, key: poolKey, hash: contentHash, ext });
+  if (!photo) throw error(404, "That photo is no longer in the pool");
+
+  // The bytes are already in hand from the lookup, so this is a write rather than a second read.
+  const destDir = path.join(STATIC_DIR, "uploads", "students");
+  await mkdir(destDir, { recursive: true });
+  const destPath = path.join(destDir, `${contentHash}.${ext}`);
+  await writeFile(destPath, photo.bytes);
+
+  const photoUrl = `/uploads/students/${contentHash}.${ext}`;
   try {
     await studentRepo.updateStudentPhoto(studentId, photoUrl);
-  } catch (err) {
-    // Rollback: delete the copy so it doesn't dangle
-    await fsModule.unlink(destPath).catch(() => {});
-    throw err;
+  } catch (cause) {
+    // Roll the copy back so the gallery does not show a photo the pupil record does not reference.
+    await unlink(destPath).catch(() => undefined);
+    throw cause;
   }
 
-  // 5. Remove source + sidecar from the shared pool
-  await fsModule.unlink(sourcePath).catch(() => {});
-  const sidecarPath = path.join(sourceDir, `${contentHash}.json`);
-  await fsModule.unlink(sidecarPath).catch(() => {});
+  // Only now is the photo gone from the pool: the pupil record points at it first.
+  await removePoolPhoto({ schoolId, key: poolKey, contentHash, ext });
+
+  console.log(
+    `[photos:claim] user=${locals.user.id} class=${classId}/${sectionId} student=${studentId}`
+  );
 
   return json({ success: true, photoUrl });
 };

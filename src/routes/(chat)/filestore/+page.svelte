@@ -21,6 +21,7 @@
 	import FileText from "@lucide/svelte/icons/file-text";
 	import FileQuestion from "@lucide/svelte/icons/file-question";
 	import FolderOpen from "@lucide/svelte/icons/folder-open";
+	import PhotoGallery from "$lib/components/photos/photo-gallery.svelte";
 	import Table2 from "@lucide/svelte/icons/table-2";
 	import Presentation from "@lucide/svelte/icons/presentation";
 	import BookText from "@lucide/svelte/icons/book-text";
@@ -72,9 +73,16 @@
 
 	let activeTermId = $state(data.activeTermId);
 	let searchQuery = $state("");
+	/**
+	 * `photos` is the claim gallery — a different surface from the artifact list, backed by
+	 * `/api/photos/pool` rather than the workspace manifest.
+	 *
+	 * Defaults to `photos` because claiming pupil photos is the job this page is actually for. The
+	 * other tabs are the older artifact browser, kept until the library is rebuilt.
+	 */
 	let categoryFilter = $state<
-		"all" | "images" | "pdf" | "marksheet" | "shared" | "files"
-	>("marksheet");
+		"all" | "photos" | "images" | "pdf" | "marksheet" | "shared" | "files"
+	>("photos");
 	let statusFilter = $state<Set<string>>(new Set());
 	// TODO: re-plan categoryMulti filter — placeholder stubs to satisfy
 	// type checking of the disabled dropdown section below.
@@ -1357,7 +1365,7 @@
 						class="flex items-center gap-1 sm:gap-2"
 						aria-label="File categories"
 					>
-						{#each [{ id: "all", label: "All" }, { id: "images", label: "Images" }, { id: "pdf", label: "PDF" }, { id: "marksheet", label: "MarkSheet" }, { id: "shared", label: "Shared" }, { id: "files", label: "Files" }] as tab (tab.id)}
+						{#each [{ id: "photos", label: "Photos" }, { id: "all", label: "All" }, { id: "images", label: "Images" }, { id: "pdf", label: "PDF" }, { id: "marksheet", label: "MarkSheet" }, { id: "shared", label: "Shared" }, { id: "files", label: "Files" }] as tab (tab.id)}
 							<button
 								type="button"
 								onclick={() =>
@@ -1591,7 +1599,13 @@
 				</div>
 			{/if}
 
-			{#if !data.files}
+			{#if categoryFilter === "photos"}
+				<!--
+					The claim gallery is its own surface: it reads the photo pools, not the workspace
+					manifest, and its actions (file, claim, clear) do not belong on an artifact card.
+				-->
+				<PhotoGallery />
+			{:else if !data.files}
 				<div
 					class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5"
 				>
