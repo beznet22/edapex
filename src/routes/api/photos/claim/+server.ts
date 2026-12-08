@@ -180,6 +180,13 @@ export const POST: RequestHandler = async ({ request, locals }) => {
   });
 
   if (previous && previous !== photoUrl) {
+    /**
+     * Best-effort, but never silent.
+     *
+     * A failure here strands the previous photo's copy in `uploads/students/` with no pool entry —
+     * a disk leak nobody would ever notice. The claim itself has already succeeded, so this must not
+     * fail the request; it is logged so the orphan is at least findable.
+     */
     await releaseClaimedPhoto({
       photoUrl: previous,
       schoolId,
@@ -188,7 +195,13 @@ export const POST: RequestHandler = async ({ request, locals }) => {
       uploadedBy: locals.user.staffId ?? 0,
       // The pupil now points at the new photo; clearing it here would wipe what was just claimed.
       clearStudentPhoto: false,
-    }).catch(() => undefined);
+    }).catch((cause: unknown) => {
+      console.error(
+        `[photos:claim] previous photo left unreleased student=${studentId} url=${previous}: ${
+          cause instanceof Error ? cause.message : String(cause)
+        }`
+      );
+    });
   }
 
   console.log(

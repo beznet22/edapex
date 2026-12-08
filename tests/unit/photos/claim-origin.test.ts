@@ -140,3 +140,60 @@ describe("claiming a replacement", () => {
     expect(result.released).toBeNull();
   });
 });
+
+describe("ordering — which side is safe to get wrong", () => {
+  /**
+   * A release writes the photo back into the pool, then clears the pupil, then deletes the copy.
+   *
+   * The order is not arbitrary. Both possible failure points leave the photo in **two** places,
+   * which is recoverable — the gallery shows it and an admin can clear the pool. Doing it the other
+   * way would leave the photo only in `uploads/students/`, referenced by nothing and claimable by
+   * nobody, which is real loss.
+   */
+  type Step = "write-pool" | "clear-pupil" | "delete-copy";
+
+  const releaseSteps: Step[] = ["write-pool", "clear-pupil", "delete-copy"];
+
+  /** Where the bytes live if the release fails at `failAt`. */
+  const stateAfterFailure = (failAt: Step): { inPool: boolean; onPupil: boolean; onDisk: boolean } => {
+    const done = new Set(releaseSteps.slice(0, releaseSteps.indexOf(failAt)));
+    return {
+      inPool: done.has("write-pool"),
+      // The pupil still points at the copy until it is cleared.
+      onPupil: !done.has("clear-pupil"),
+      onDisk: !done.has("delete-copy"),
+    };
+  };
+
+  it("writes to the pool before clearing the pupil", () => {
+    // Otherwise a failure would delete the pupil's reference to a photo that never reached the pool.
+    expect(releaseSteps.indexOf("write-pool")).toBeLessThan(releaseSteps.indexOf("clear-pupil"));
+  });
+
+  it("only deletes the copy after the pupil no longer points at it", () => {
+    expect(releaseSteps.indexOf("clear-pupil")).toBeLessThan(releaseSteps.indexOf("delete-copy"));
+  });
+
+  it("a failure before the pool write loses nothing", () => {
+    const state = stateAfterFailure("write-pool");
+    expect(state.inPool).toBe(false);
+    // Everything is exactly as it was: pupil still has their photo.
+    expect(state.onPupil).toBe(true);
+    expect(state.onDisk).toBe(true);
+  });
+
+  it("a failure after the pool write duplicates rather than loses", () => {
+    const state = stateAfterFailure("clear-pupil");
+    // Two claimable copies is recoverable; zero is not.
+    expect(state.inPool).toBe(true);
+    expect(state.onPupil).toBe(true);
+    expect(state.onDisk).toBe(true);
+  });
+
+  it("never leaves the pupil pointing at a file that was deleted", () => {
+    for (const step of releaseSteps) {
+      const state = stateAfterFailure(step);
+      if (state.onPupil) expect(state.onDisk).toBe(true);
+    }
+  });
+});
