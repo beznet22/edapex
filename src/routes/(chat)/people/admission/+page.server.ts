@@ -1,6 +1,7 @@
 import { fail } from "@sveltejs/kit";
 import type { Actions, PageServerLoad } from "./$types";
-import { requireManager, type ActionContext } from "../people-action-context";
+import { actionFailure, requireManager, type ActionContext } from "../people-action-context";
+import { createStudentAction } from "../people-student-actions";
 import { AdmissionService } from "$lib/server/promotions/admission.service";
 import { buildStudentPrefill } from "$lib/server/promotions/admission-prefill";
 import { ClaimService } from "$lib/server/promotions/claim.service";
@@ -149,6 +150,28 @@ async function readUpload(
 }
 
 export const actions: Actions = {
+  /**
+   * The write itself, shared with `/people`.
+   *
+   * The Add student dialog posts to `?/createStudent` — a **relative** action URL, so it resolves
+   * against whichever route hosts the dialog. That worked on `/people` and 404'd here, because this
+   * route only declared `upload`, `useSeed` and `prefill`. The dialog is the same component in both
+   * places, so the action has to be reachable from both.
+   *
+   * Delegates to `createStudentAction` rather than reimplementing: the parent resolution, the
+   * name-clash check and the password handling must not drift between the two entry points.
+   */
+  createStudent: async ({ request, locals }) => {
+    const result = await createStudentAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return {
+      success: true,
+      studentId: result.studentId,
+      studentPassword: result.studentPassword,
+      parentPassword: result.parentPassword,
+    };
+  },
+
   /** Replace the working set with a fresh export. */
   upload: async ({ request, locals }) => {
     const context = await requireManager(locals.user);
