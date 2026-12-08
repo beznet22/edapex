@@ -1,4 +1,5 @@
 import { error } from "@sveltejs/kit";
+
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { getDatabase } from "$lib/server/db";
 import { smAcademicYears, smExamTypes, smStudents } from "$lib/server/db/sms-schema";
@@ -40,6 +41,64 @@ export const load: PageServerLoad = async ({ url, locals, cookies }) => {
 		sectionName: url.searchParams.get("sectionName"),
 		selectedClassCookie: cookies.get("selected-class"),
 	});
+
+	/**
+	 * No class means no workspace, and that is a **state**, not a crash.
+	 *
+	 * `resolveTenantWorkspace` throws `MissingTenantScopeError` — there is deliberately no
+	 * `_system/` fallback, because a tenant filesystem rooted outside a class would cross classes.
+	 * The scope was already resolved above and then ignored, so an admin with no class assigned
+	 * got a 500 and a stack trace instead of being told to pick one.
+	 *
+	 * Returning empty data lets the page render its normal shell with a "pick a class" prompt. The
+	 * alternative — throwing a 422 — would replace the whole page, including the class selector the
+	 * user needs in order to recover.
+	 */
+	if (scope === null) {
+		const years = await getDatabase()
+			.then((db) =>
+				db
+					.select({
+						id: smAcademicYears.id,
+						title: smAcademicYears.title,
+						activeStatus: smAcademicYears.activeStatus,
+						startingDate: smAcademicYears.startingDate,
+						endingDate: smAcademicYears.endingDate,
+					})
+					.from(smAcademicYears)
+					.where(eq(smAcademicYears.schoolId, schoolId))
+			)
+			.catch(() => [] as never[]);
+
+		return {
+			needsClass: true as const,
+			files: [] as Artifact[],
+			threadId: url.searchParams.get("threadId") || null,
+			activeTermId: 0,
+			termOptions: [] as { id: number; name: string }[],
+			classStudents: [] as { id: number; name: string; admissionNo: number | null }[],
+			tenant: {
+				schoolId,
+				userId: user.id ?? 1,
+				designationId:
+					(user as { designationId?: number }).designationId ??
+					ALLOWED_DESIGNATIONS.IT,
+				staffId: (user as { staffId?: number }).staffId ?? 0,
+				classId: null,
+				sectionId: null,
+				examTypeId: null,
+				academicId: null,
+				className: null,
+				sectionName: null,
+				academicYearTitle: null,
+				userRole: resolveUserRole(
+					(user as { designationId?: number }).designationId ??
+						ALLOWED_DESIGNATIONS.IT
+				),
+			},
+			years,
+		};
+	}
 
 	const db = await getDatabase();
 

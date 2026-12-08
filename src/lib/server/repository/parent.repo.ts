@@ -185,12 +185,20 @@ export class ParentRepository extends BaseRepository {
     const phoneExpr = sql<string>`COALESCE(${smParents.guardiansMobile}, ${smParents.fathersMobile}, ${smParents.mothersMobile})`;
     const linkedExpr = sql<number>`(${smParents.userId} > 1 AND ${users.id} IS NOT NULL)`;
 
+    /**
+     * How many **active** records share each email.
+     *
+     * Retired rows are excluded deliberately: resolving a duplicate sets `activeStatus = 0`, and if
+     * the count still included it the badge would keep advertising a problem the admin just fixed.
+     * The merge dialog still lists retired rows, because it has to show what a previous cleanup did.
+     */
     const duplicateEmails = this.db
       .select({ email: smParents.guardiansEmail, c: sql<number>`COUNT(*)`.as("c") })
       .from(smParents)
       .where(
         and(
           eq(smParents.schoolId, schoolId),
+          eq(smParents.activeStatus, 1),
           isNotNull(smParents.guardiansEmail),
           ne(smParents.guardiansEmail, "")
         )

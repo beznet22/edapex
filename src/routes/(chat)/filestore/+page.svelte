@@ -20,6 +20,7 @@
 	import FileImage from "@lucide/svelte/icons/file-image";
 	import FileText from "@lucide/svelte/icons/file-text";
 	import FileQuestion from "@lucide/svelte/icons/file-question";
+	import FolderOpen from "@lucide/svelte/icons/folder-open";
 	import Table2 from "@lucide/svelte/icons/table-2";
 	import Presentation from "@lucide/svelte/icons/presentation";
 	import BookText from "@lucide/svelte/icons/book-text";
@@ -1100,6 +1101,28 @@
 <div class="flex-1 flex flex-col min-h-0 w-full h-full overflow-hidden">
 	<ChatHeader />
 
+	{#if data.needsClass}
+		<!--
+			No class means no workspace. The server used to throw here, so an admin with nothing
+			assigned got a 500 and a stack trace; the fix is to keep the shell — including the
+			class selector in the header — and explain what is missing, so they can actually recover.
+		-->
+		<div class="flex flex-1 min-h-0 items-center justify-center overflow-auto bg-background px-4 py-10">
+			<div class="flex max-w-md flex-col items-center gap-3 text-center">
+				<div class="flex size-12 items-center justify-center rounded-full bg-muted/60">
+					<FolderOpen class="size-6 text-muted-foreground" />
+				</div>
+				<h1 class="text-balance text-lg font-semibold text-foreground">
+					Pick a class and section
+				</h1>
+				<p class="text-pretty text-sm text-muted-foreground">
+					The library is filed per class, so there is nothing to show until one is chosen.
+					If you are not assigned to a class yet, an administrator can add you on the People
+					page.
+				</p>
+			</div>
+		</div>
+	{:else}
 	<div class="flex-1 min-h-0 overflow-auto bg-background">
 		<div
 			class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-10 space-y-6 sm:space-y-8"
@@ -1947,6 +1970,7 @@
 			{/if}
 		</div>
 	</div>
+	{/if}
 </div>
 
 <Dialog.Root bind:open={noteDialogOpen}>
