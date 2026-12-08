@@ -19,6 +19,10 @@ import {
   type PromotionCandidate,
 } from "../repository/year-bootstrap.repo";
 import { buildLadderEdges, missingRungs, normalizeClassName, type LadderClassRow } from "../people/class-ladder";
+import {
+  normaliseSubjectCode as normalizeSubjectCode,
+  normaliseSubjectName as normalizeSubjectName,
+} from "../people/subject-keys";
 import { log } from "../audit-log";
 
 /** The one new class the 2026/2027 rollover introduces. Numbering continues at 7, not 1. */
@@ -29,15 +33,10 @@ export const UPPER_BASIC_SECTIONS = ["A", "B", "C"] as const;
  * Compare subject codes ignoring punctuation and spacing, so `INT. SCI`, `INT SCI` and `INTSCI`
  * are one code. The catalogue is hand-maintained and spells the same subject several ways.
  */
-const normalizeSubjectCode = (code: string | null | undefined): string =>
-  (code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
 
 /** Compare names ignoring spacing, punctuation and `&`/`AND`, which the catalogue mixes freely. */
-const normalizeSubjectName = (name: string | null | undefined): string =>
-  (name ?? "")
-    .toUpperCase()
-    .replace(/&/g, "AND")
-    .replace(/[^A-Z0-9]/g, "");
+
 
 /**
  * UPPER BASIC 7's eleven subject columns, as printed on the log book (codes only — the paper does

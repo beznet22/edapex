@@ -20,6 +20,9 @@ import {
   createOfferingsAction,
   deactivateAssignmentAction,
   unassignTeacherAction,
+  createSubjectAction,
+  unassignStaffAction,
+  updateSubjectAction,
   resolveConflictAction,
   selfAssignAction,
 } from "./people-assignment-actions";
@@ -138,6 +141,21 @@ export const actions: Actions = {
     const result = await retireParentRecordAction(locals.user, await request.formData());
     if (!result.ok) return actionFailure(result);
     return { success: true };
+  },
+  unassignStaff: async ({ request, locals }) => {
+    const result = await unassignStaffAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true, cleared: result.cleared };
+  },
+  createSubject: async ({ request, locals }) => {
+    const result = await createSubjectAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true, subjectId: result.subjectId, subjectName: result.subjectName, subjectCode: result.subjectCode };
+  },
+  updateSubject: async ({ request, locals }) => {
+    const result = await updateSubjectAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true, affectedClasses: result.affectedClasses };
   },
   createClass: async ({ request, locals }) => {
     const result = await createClassAction(locals.user, await request.formData());

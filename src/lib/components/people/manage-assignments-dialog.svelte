@@ -54,6 +54,8 @@
   let teacherId = $state<number>(0);
   let creatingClass = $state(false);
   let createClassError = $state<string | null>(null);
+  let subjectPending = $state(false);
+  let subjectError = $state<string | null>(null);
   let unassigningId = $state<number | null>(null);
   /**
    * Subjects already held by someone else, returned by the server when a plain assign is refused.
@@ -151,6 +153,70 @@
    * The config fetch is what repopulates the class dropdown; selecting the new class immediately is
    * the behaviour the admin expects, since they just made it to add subjects to it.
    */
+  /**
+   * Add or rename a subject for this year.
+   *
+   * Same two actions the teacher's onboarding uses — the subject catalogue is one list for the whole
+   * school-year, and both surfaces must be able to correct it. An admin sees the same duplicate-code
+   * refusal a teacher does.
+   */
+  async function createSubject(payload: { subjectName: string; subjectCode: string }): Promise<void> {
+    subjectPending = true;
+    subjectError = null;
+    try {
+      const form = new FormData();
+      form.set("subjectName", payload.subjectName);
+      form.set("subjectCode", payload.subjectCode);
+      const reply = await submitPeopleAction("?/createSubject", form);
+      if (reply.kind !== "success") {
+        subjectError = reply.error;
+        return;
+      }
+      toast.success(`${payload.subjectName} added`);
+      await loadConfig();
+      const subjectId = numberField(reply.data, "subjectId");
+      // Tick what was just created — the reason to add a subject here is to assign it.
+      if (subjectId !== null && !selectedSubjects.includes(subjectId)) {
+        selectedSubjects = [...selectedSubjects, subjectId];
+      }
+    } catch {
+      subjectError = "Could not add the subject";
+    } finally {
+      subjectPending = false;
+    }
+  }
+
+  async function updateSubject(payload: {
+    subjectId: number;
+    subjectName: string;
+    subjectCode: string;
+  }): Promise<void> {
+    subjectPending = true;
+    subjectError = null;
+    try {
+      const form = new FormData();
+      form.set("subjectId", String(payload.subjectId));
+      form.set("subjectName", payload.subjectName);
+      form.set("subjectCode", payload.subjectCode);
+      const reply = await submitPeopleAction("?/updateSubject", form);
+      if (reply.kind !== "success") {
+        subjectError = reply.error;
+        return;
+      }
+      const affected = numberField(reply.data, "affectedClasses");
+      toast.success(
+        affected !== null && affected > 0
+          ? `${payload.subjectName} updated — used by ${affected} class${affected === 1 ? "" : "es"} this year`
+          : `${payload.subjectName} updated`
+      );
+      await loadConfig();
+    } catch {
+      subjectError = "Could not update the subject";
+    } finally {
+      subjectPending = false;
+    }
+  }
+
   async function createClass(payload: { className: string; sectionCount: number }): Promise<void> {
     creatingClass = true;
     createClassError = null;
@@ -339,6 +405,10 @@
         oncreateclass={(payload) => void createClass(payload)}
         creating={creatingClass}
         createError={createClassError}
+        oncreatesubject={(payload) => void createSubject(payload)}
+        onupdatesubject={(payload) => void updateSubject(payload)}
+        {subjectPending}
+        {subjectError}
       />
 
     {:else if step === "teacher"}

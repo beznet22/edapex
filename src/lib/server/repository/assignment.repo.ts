@@ -278,6 +278,40 @@ export class AssignmentRepository extends LegacyAssignmentRepository {
   }
 
   /**
+   * Release **every** offering a teacher holds this year.
+   *
+   * This is what "start afresh" means: `canSelfAssign` requires `activeAssignments === 0`, so
+   * clearing one subject is not enough to reopen onboarding — the teacher would be left unable to
+   * reach the wizard they were told to use. Either all of them go, or the action is a no-op.
+   *
+   * Same semantics as `clearOfferingTeacher`: `teacher_id` is set to NULL and the offering survives.
+   * Deactivating instead would remove the subject from the class and take it away from every pupil
+   * in it, which is a different and much larger change.
+   */
+  async clearTeacherOfferings(params: {
+    schoolId: number;
+    academicId: number;
+    teacherId: number;
+    actorId: number;
+  }): Promise<{ cleared: number }> {
+    const { schoolId, academicId, teacherId, actorId } = params;
+    return this.withErrorHandling(async () => {
+      const [result] = await this.db
+        .update(schema.smAssignSubjects)
+        .set({ teacherId: null, updatedBy: actorId })
+        .where(
+          and(
+            eq(schema.smAssignSubjects.schoolId, schoolId),
+            eq(schema.smAssignSubjects.academicId, academicId),
+            eq(schema.smAssignSubjects.teacherId, teacherId),
+            eq(schema.smAssignSubjects.activeStatus, 1)
+          )
+        );
+      return { cleared: Number(result?.affectedRows ?? 0) };
+    }, "clearTeacherOfferings");
+  }
+
+  /**
    * Describe offerings by id, with their current teacher.
    *
    * `assignOfferingTeacher` raises `AssignmentReplaceRequiredError` carrying only ids. An admin
@@ -459,10 +493,51 @@ export class AssignmentRepository extends LegacyAssignmentRepository {
 
               const row = rows[0];
               if (!row) {
-                // Only offerings that already exist may be claimed; see `selfAssign`.
-                throw new AssignmentConflictError(
-                  "That subject is not offered for this class. Ask an administrator to add it."
-                );
+                /**
+                 * No offering yet — **create it and claim it in one step**.
+                 *
+                 * The class is already fixed by the caller (step 1 of onboarding, or the admin's
+                 * class picker), so the subject is not free-floating: "this subject, for this class,
+                 * this year" *is* an offering. Refusing here forced a teacher to find an
+                 * administrator before they could teach a subject the catalogue already contains,
+                 * which is the dead end this replaces.
+                 *
+                 * The guard that mattered is preserved: the subject must exist in this school and
+                 * year, checked below. Without that, "create if missing" would let a crafted
+                 * submission manufacture a subject the school never had.
+                 */
+                const [subject] = await client
+                  .select({ id: schema.smSubjects.id })
+                  .from(schema.smSubjects)
+                  .where(
+                    and(
+                      eq(schema.smSubjects.id, subjectId),
+                      eq(schema.smSubjects.schoolId, schoolId),
+                      eq(schema.smSubjects.academicId, academicId),
+                      eq(schema.smSubjects.activeStatus, 1)
+                    )
+                  )
+                  .limit(1);
+
+                if (!subject) {
+                  throw new AssignmentConflictError(
+                    "That subject is not in this year's catalogue."
+                  );
+                }
+
+                await client.insert(schema.smAssignSubjects).values({
+                  schoolId,
+                  classId: pick.classId,
+                  sectionId: pick.sectionId,
+                  subjectId,
+                  teacherId: staffId,
+                  academicId,
+                  activeStatus: 1,
+                  createdBy: actorId,
+                  updatedBy: actorId,
+                });
+                assigned += 1;
+                continue;
               }
               if (row.teacherId === staffId) {
                 alreadyAssigned += 1;

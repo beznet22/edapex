@@ -4,6 +4,8 @@
   import { Button } from "$lib/components/ui/button";
   import { Checkbox } from "$lib/components/ui/checkbox";
   import { Skeleton } from "$lib/components/ui/skeleton";
+  import { Input } from "$lib/components/ui/input";
+  import Plus from "@lucide/svelte/icons/plus";
   import DialogShell from "./dialog-shell.svelte";
   import { submitPeopleAction } from "./people-action-response";
   import type {
@@ -45,6 +47,54 @@
   let subjectPicks = $state<Map<string, Set<number>>>(new Map());
   let pending = $state(false);
   let error = $state<string | null>(null);
+  let subjectPending = $state(false);
+  let subjectError = $state<string | null>(null);
+  /** Which class the inline "add subject" form is open for, if any. */
+  let addingFor = $state<string | null>(null);
+  let draftName = $state("");
+  let draftCode = $state("");
+
+  /**
+   * Add a subject and immediately claim it for this class.
+   *
+   * The class is already chosen at step 1, so a subject added here is not free-floating — it becomes
+   * an offering for this class, and `selfAssignMany` claims it in the same submission. That is why
+   * the reload matters: step 2 renders offerings, and the new one has to appear in the list before
+   * the teacher can see it ticked.
+   */
+  async function addSubject(option: ClassOption): Promise<void> {
+    subjectPending = true;
+    subjectError = null;
+    try {
+      const form = new FormData();
+      form.set("subjectName", draftName);
+      form.set("subjectCode", draftCode);
+      const reply = await submitPeopleAction("?/createSubject", form);
+      if (reply.kind !== "success") {
+        subjectError = reply.error;
+        return;
+      }
+      const subjectId = Number(reply.data.subjectId ?? 0);
+      const key = keyOf(option.classId, option.sectionId);
+      if (subjectId > 0) {
+        const next = new Map(subjectPicks);
+        const set = new Set(next.get(key) ?? []);
+        set.add(subjectId);
+        next.set(key, set);
+        subjectPicks = next;
+      }
+      toast.success(`${draftName} added`);
+      addingFor = null;
+      draftName = "";
+      draftCode = "";
+      // Re-read the page so the new offering appears in the list, then re-apply the tick.
+      await invalidateAll();
+    } catch {
+      subjectError = "Could not add the subject";
+    } finally {
+      subjectPending = false;
+    }
+  }
 
   const keyOf = (classId: number, sectionId: number): string => `${classId}:${sectionId}`;
 
@@ -301,6 +351,46 @@
               </button>
             {/if}
           </div>
+          {#if addingFor === key}
+            <div class="mb-2 grid gap-2 rounded-md border border-border bg-card p-2 sm:grid-cols-[1fr_7rem_auto]">
+              <Input
+                value={draftName}
+                placeholder="Subject name"
+                oninput={(event) => (draftName = event.currentTarget.value)}
+              />
+              <Input
+                value={draftCode}
+                placeholder="Code"
+                class="uppercase"
+                oninput={(event) => (draftCode = event.currentTarget.value)}
+              />
+              <div class="flex gap-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  class="h-9"
+                  disabled={subjectPending || draftName.trim().length < 2 || draftCode.trim().length === 0}
+                  onclick={() => void addSubject(option)}
+                >
+                  Add
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  class="h-9 px-2 text-xs"
+                  onclick={() => (addingFor = null)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          {/if}
+          {#if subjectError}
+            <p class="mb-2 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive">
+              {subjectError}
+            </p>
+          {/if}
           <div class="grid gap-2 sm:grid-cols-2">
             {#each list as offering (offering.offeringId)}
               <label
@@ -320,6 +410,25 @@
               </label>
             {/each}
           </div>
+          <!--
+            A subject nobody offers for this class is still available to add: the teacher may teach
+            something the rollover never created an offering for.
+          -->
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            class="mt-1 h-8 gap-1 px-2 text-xs"
+            onclick={() => {
+              addingFor = key;
+              subjectError = null;
+              draftName = "";
+              draftCode = "";
+            }}
+          >
+            <Plus class="size-3.5" />
+            New subject
+          </Button>
         </div>
       {/each}
     </div>

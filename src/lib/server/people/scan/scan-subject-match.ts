@@ -11,15 +11,14 @@ export type SubjectMatch = {
   warning: string | null;
 };
 
-export const normaliseSubjectCode = (code: string): string =>
-  code
-    .toUpperCase()
-    .replace(/[^A-Z0-9/]/g, "")
-    .split("/")
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0)
-    .sort()
-    .join("/");
+/**
+ * Re-exported from the shared module rather than defined here.
+ *
+ * The scanner and the catalogue must agree on what makes two codes the same, or a duplicate the
+ * catalogue allows is one the scanner then refuses to disambiguate.
+ */
+export { normaliseSubjectCode } from "../subject-keys";
+import { normaliseSubjectCode } from "../subject-keys";
 
 /**
  * Assignment-scoped matching against the class's own subject list.

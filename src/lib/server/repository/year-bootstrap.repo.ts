@@ -1,3 +1,4 @@
+import { normaliseSubjectCode as normalizeSubjectCode } from "$lib/server/people/subject-keys";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { BaseRepository, type MySQLDrizzleClient } from "./base.repo";
@@ -30,8 +31,7 @@ import {
 } from "../people/class-ladder";
 
 /** Compare subject codes ignoring punctuation and spacing (`INT. SCI` == `INTSCI`). */
-const normalizeSubjectCode = (code: string | null | undefined): string =>
-  (code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
 
 export interface BootstrapClassRow {
   id: number;

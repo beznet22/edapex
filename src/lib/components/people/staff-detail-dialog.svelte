@@ -31,6 +31,7 @@
     onmanage,
     onadmin,
     onresetpassword,
+    onunassign,
     isAdmin = false,
     isSelf = false,
   }: {
@@ -44,6 +45,8 @@
     onremove: (form: FormData) => void;
     /** Reset the login to the shared default. Admin-only; omitted for anyone else. */
     onresetpassword?: () => void;
+    /** Release every class and subject this staff member holds. Admin-only. */
+    onunassign?: () => void;
     onphoto: (file: File) => void;
     onmanage?: () => void;
     /** Toggle administrator rights. Admin-only; the parent decides whether to pass this. */
@@ -191,6 +194,16 @@
               {#if onadmin && confirmingAdmin}
                 <DropdownMenu.Item onclick={() => { confirmingAdmin = false; onadmin?.(); }}>
                   Confirm remove admin
+                </DropdownMenu.Item>
+              {/if}
+              {#if onunassign}
+                <DropdownMenu.Separator />
+                <!--
+                  All-or-nothing, and the label says so: onboarding only reopens when a teacher holds
+                  no assignments, so clearing one subject would leave them exactly as stuck.
+                -->
+                <DropdownMenu.Item disabled={pending} onclick={onunassign}>
+                  Unassign from all classes
                 </DropdownMenu.Item>
               {/if}
               {#if onresetpassword}

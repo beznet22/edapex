@@ -93,7 +93,8 @@
     | "?/createStaff"
     | "?/updateStaff"
     | "?/deactivateStaff"
-    | "?/resetStaffPassword",
+    | "?/resetStaffPassword"
+    | "?/unassignStaff",
     payload: FormData
   ): Promise<Record<string, unknown> | null> {
     pending = true;
@@ -142,6 +143,27 @@
     toast.success(
       `Password reset to ${stringField(result, "password") ?? "123456"}. They must change it at next sign-in.`
     );
+  }
+
+  /**
+   * Release a staff member from every class and subject.
+   *
+   * The repair for a teacher who claimed the wrong classes during onboarding: the wizard is gated on
+   * holding zero assignments, so without this they cannot reach it again.
+   */
+  async function handleUnassign(): Promise<void> {
+    if (!editing) return;
+    const payload = new FormData();
+    payload.set("staffId", String(editing.id));
+    const result = await post("?/unassignStaff", payload);
+    if (!result) return;
+    const cleared = Number(result.cleared ?? 0);
+    toast.success(
+      cleared > 0
+        ? `Released ${cleared} class subject${cleared === 1 ? "" : "s"} — they can set up classes again`
+        : "This staff member holds no classes"
+    );
+    await invalidateAll();
   }
 
   async function handleRemove(payload: FormData): Promise<void> {
@@ -330,6 +352,7 @@
   onsave={handleSave}
   onremove={handleRemove}
   onresetpassword={handleResetPassword}
+  onunassign={handleUnassign}
   onphoto={handlePhoto}
   onmanage={onmanage && editing ? () => onmanage(editing!.id) : undefined}
   onadmin={onadmin && editing ? () => onadmin(editing!.id, !editing!.isAdministrator) : undefined}
