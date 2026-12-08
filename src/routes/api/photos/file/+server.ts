@@ -20,7 +20,7 @@ import { ResultsRepository } from "$lib/server/repository/result.repo";
  */
 export const POST: RequestHandler = async ({ request, locals }) => {
   if (!locals.user) return json({ ok: false, error: "Not signed in" }, { status: 401 });
-  if (!photoPermissions(locals.user).canUpload) {
+  if (!photoPermissions(locals.user).canFile) {
     return json({ ok: false, error: "Only an administrator can file photos" }, { status: 403 });
   }
 

@@ -4,6 +4,7 @@ import { mkdir, writeFile, unlink } from "node:fs/promises";
 import { getDatabase } from "$lib/server/db";
 import { createTenantContext } from "$lib/server/mastra/tenant-context";
 import { StudentRepository } from "$lib/server/repository/student.repo";
+import { ResultsRepository } from "$lib/server/repository/result.repo";
 import { readPoolPhoto, removePoolPhoto } from "$lib/server/photos/pool";
 import { resolvePhotoClasses } from "$lib/server/photos/scope";
 import { STATIC_DIR } from "$lib/constants";
@@ -70,7 +71,18 @@ export const POST: RequestHandler = async ({ request, locals }) => {
      * tied to a room yet, but the child is, and a teacher may only claim for a child on a roster
      * they teach.
      */
-    const academicId = tenant.academicId;
+    /**
+     * The year is resolved here, not read off the tenant.
+     *
+     * `tenant.academicId` is only set when a class has been selected, and both admins and teachers
+     * claim from the gallery without selecting one — so it was null and this threw "No active
+     * academic year" for everyone. The scan pipeline and the People prelude both resolve the active
+     * year themselves; this follows them.
+     */
+    const academicId =
+      tenant.academicId ??
+      (await new ResultsRepository(db, tenant).getActiveAcademicYear())?.id ??
+      null;
     if (academicId === null) throw error(400, "No active academic year");
     const pupil = await studentRepo.getStudentForEdit({ studentId, schoolId, academicId });
     if (!pupil) throw error(404, "That pupil was not found");

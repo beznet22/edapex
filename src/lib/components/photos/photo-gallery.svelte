@@ -93,6 +93,9 @@
   /** Viewer permissions come from the server, so the UI cannot disagree with what it may do. */
   let serverCanUpload = $state(canUpload);
   let serverCanClear = $state(canClearPool);
+  /** Filing an unplaced photo into a class is a manager action; claiming is not. */
+  let serverCanFile = $state(false);
+  let serverCanClaim = $state(true);
 
   let busy = $state<string | null>(null);
   let fileInput = $state<HTMLInputElement | null>(null);
@@ -108,6 +111,9 @@
   let claimClass = $state("");
   let claimSection = $state("");
   let claimStudentId = $state("");
+  let claimClasses = $state<ClassOption[]>([]);
+  let claimNeedsClass = $state(false);
+  let claimResolvedLabel = $state<string | null>(null);
   let roster = $state<{ id: number; fullName: string | null; admissionNo: number | null }[]>([]);
   let rosterLoading = $state(false);
   let clearTarget = $state<Pool | null>(null);
@@ -155,6 +161,8 @@
       serverCanUpload = body.canUpload ?? false;
       canUploadBound = serverCanUpload;
       serverCanClear = body.canClearPool ?? false;
+      serverCanFile = (body as { canFile?: boolean }).canFile ?? false;
+      serverCanClaim = (body as { canClaim?: boolean }).canClaim ?? true;
     } catch {
       error = "Could not reach the server";
     } finally {
@@ -288,10 +296,61 @@
     claimTarget = photo;
     claimStudentId = "";
     roster = [];
+    claimClasses = [];
+    claimResolvedLabel = null;
+    claimNeedsClass = false;
+
+    if (poolKey === UNPLACED) {
+      /**
+       * An unplaced photo has no class, so the **teacher's own** class decides the roster. As asking
+       * them to re-pick what the system already knows is noise, `mine=1` resolves it server-side and
+       * the dialog states which class it settled on for confirmation.
+       */
+      void loadMyRoster();
+      return;
+    }
+
     const [classId, sectionId] = poolKey.split("-");
     claimClass = classId ?? "";
     claimSection = sectionId ?? "";
     void loadRoster(poolKey);
+  }
+
+  /**
+   * The caller's own roster, for claiming an unplaced photo.
+   *
+   * Three outcomes and each is shown differently: one class is stated as a confirmation, several
+   * become a picker, and none (an admin, who belongs to no class) falls back to the full class list.
+   */
+  async function loadMyRoster(): Promise<void> {
+    rosterLoading = true;
+    try {
+      const response = await fetch("/api/photos/roster?mine=1");
+      if (!response.ok) return;
+      const body = (await response.json()) as {
+        students?: { id: number; fullName: string | null; admissionNo: number | null }[];
+        classes?: ClassOption[];
+        needsClass?: boolean;
+        resolvedClass?: ClassOption | null;
+      };
+      roster = body.students ?? [];
+      claimClasses = body.classes ?? [];
+      claimNeedsClass = body.needsClass ?? false;
+      claimResolvedLabel = body.resolvedClass
+        ? `${body.resolvedClass.className ?? "Class"} ${body.resolvedClass.sectionName ?? ""}`.trim()
+        : null;
+    } finally {
+      rosterLoading = false;
+    }
+  }
+
+  /** An admin picks a class before the roster can be read. */
+  async function pickClaimClass(value: string): Promise<void> {
+    claimClass = value.split(":")[0] ?? "";
+    claimSection = value.split(":")[1] ?? "";
+    if (!claimClass || !claimSection) return;
+    claimNeedsClass = false;
+    await loadRoster(`${claimClass}-${claimSection}`);
   }
 
   /** The roster decides who a photo can be claimed to, so it is read for that class only. */
@@ -631,29 +690,38 @@
                   <div
                     class="pointer-events-none absolute inset-0 flex items-end justify-end bg-gradient-to-t from-black/50 via-transparent to-transparent p-2 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 max-sm:pointer-events-auto max-sm:opacity-100 max-sm:bg-none"
                   >
-                    {#if pool.key === UNPLACED}
-                      <Button
-                        size="icon-sm"
-                        variant="secondary"
-                        class="pointer-events-auto shadow-md"
-                        onclick={() => openMove(photo)}
-                        aria-label={`File ${photo.originalName ?? "photo"} into a class`}
-                        title="File into a class"
-                      >
-                        <FolderInput class="size-4" />
-                      </Button>
-                    {:else}
-                      <Button
-                        size="icon-sm"
-                        variant="secondary"
-                        class="pointer-events-auto shadow-md"
-                        onclick={() => openClaim(photo, pool.key)}
-                        aria-label={`Claim ${photo.originalName ?? "photo"} for a pupil`}
-                        title="Claim for a pupil"
-                      >
-                        <UserCheck class="size-4" />
-                      </Button>
-                    {/if}
+                    <div class="pointer-events-auto flex items-center gap-1.5">
+                      <!--
+                        An unplaced photo has two possible actions and they are not the same:
+                        claiming assigns it to a pupil and moves it out of the queue entirely, while
+                        filing puts it in a class pool for later. A teacher sees only Claim — filing
+                        is a manager decision and the endpoint refuses them.
+                      -->
+                      {#if serverCanClaim}
+                        <Button
+                          size="icon-sm"
+                          variant="secondary"
+                          class="shadow-md"
+                          onclick={() => openClaim(photo, pool.key)}
+                          aria-label={`Claim ${photo.originalName ?? "photo"} for a pupil`}
+                          title="Claim for a pupil"
+                        >
+                          <UserCheck class="size-4" />
+                        </Button>
+                      {/if}
+                      {#if pool.key === UNPLACED && serverCanFile}
+                        <Button
+                          size="icon-sm"
+                          variant="secondary"
+                          class="shadow-md"
+                          onclick={() => openMove(photo)}
+                          aria-label={`File ${photo.originalName ?? "photo"} into a class`}
+                          title="File into a class"
+                        >
+                          <FolderInput class="size-4" />
+                        </Button>
+                      {/if}
+                    </div>
                   </div>
                 </div>
                 <div class="space-y-0.5 p-2.5">
@@ -741,11 +809,36 @@
     <p class="flex items-center gap-2 py-4 text-sm text-muted-foreground">
       <Spinner class="size-4" /> Loading the class roster…
     </p>
+  {:else if claimNeedsClass}
+    <!--
+      An admin belongs to no class, so there is nothing to resolve and they must choose. A teacher
+      with several classes lands here too — one class is stated below instead of being asked about.
+    -->
+    <label class="flex min-w-0 flex-col gap-1">
+      <span class="text-xs font-medium text-muted-foreground">Class and section</span>
+      <PeopleSelect
+        ariaLabel="Class and section"
+        value={claimClass && claimSection ? `${claimClass}:${claimSection}` : ""}
+        options={claimClasses.map((option) => ({
+          value: `${option.classId}:${option.sectionId}`,
+          label: `${option.className ?? "Class"} ${option.sectionName ?? ""}`.trim(),
+        }))}
+        placeholder="Select a class"
+        onchange={(next) => void pickClaimClass(next)}
+      />
+    </label>
   {:else if roster.length === 0}
     <p class="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-      No pupils are available to claim for.
+      No pupils are available to claim for. Ask an administrator to add you to a class.
     </p>
   {:else}
+    {#if claimResolvedLabel}
+      <!-- Stated, not hidden: the class was inferred, so the clerk can see what was assumed. -->
+      <p class="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+        Claiming for <span class="font-medium text-foreground">{claimResolvedLabel}</span>. Change
+        class above if this is the wrong one.
+      </p>
+    {/if}
     <Select.Root type="single" bind:value={claimStudentId}>
       <Select.Trigger
         aria-label="Pupil"

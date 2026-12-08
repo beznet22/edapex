@@ -106,7 +106,9 @@ export const GET: RequestHandler = async ({ locals, url }) => {
       canClearPool: permissions.canClearPool,
       canSeeAllClasses: permissions.canSeeAllClasses,
       /** Filing an unplaced photo into a class stays admin-only; claiming does not. */
-      canFile: permissions.canUpload,
+      canFile: permissions.canFile,
+      /** Claiming is the teacher's job, so it is offered to everyone. */
+      canClaim: permissions.canClaim,
       /** Every class this viewer may file photos into; empty when they may see everything. */
       classes: classNames,
       pools: withPhotos,

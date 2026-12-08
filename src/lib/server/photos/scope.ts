@@ -31,13 +31,37 @@ const isManager = (user: {
   user.designation === "it" ||
   user.designation === "it_support";
 
-/** What this viewer may do, independent of which rows they may see. */
+/**
+ * What this viewer may do, independent of which rows they may see.
+ *
+ * **Claiming is open to every signed-in staff member; everything else is a manager action.** These
+ * were one flag, which is why a teacher opening an unplaced photo was offered only the "file into a
+ * class" button — the one thing they are not allowed to do — and got "Only an administrator can
+ * file photos" from the endpoint behind it. Claiming is the teacher's job, so it gets its own flag.
+ *
+ * Filing an unplaced photo into a class stays a manager action: it decides where a photo lives for
+ * everyone, where a claim only decides who a photo belongs to.
+ */
 export function photoPermissions(user: {
   isAdministrator?: boolean | null;
   designation?: string | null;
-}): { canUpload: boolean; canClearPool: boolean; canSeeAllClasses: boolean } {
+}): {
+  canUpload: boolean;
+  canClearPool: boolean;
+  canSeeAllClasses: boolean;
+  canFile: boolean;
+  canClaim: boolean;
+} {
   const manager = isManager(user);
-  return { canUpload: manager, canClearPool: manager, canSeeAllClasses: manager };
+  return {
+    canUpload: manager,
+    canClearPool: manager,
+    canSeeAllClasses: manager,
+    canFile: manager,
+    // Any staff member may claim a photo for a pupil. The claim route still checks the pupil's
+    // class, so this grants the action, not the reach.
+    canClaim: true,
+  };
 }
 
 /**
@@ -63,13 +87,18 @@ export async function resolvePhotoClasses(input: {
 
   /**
    * Reuses the assignment query the rest of the app already trusts, so a teacher sees photos for
-   * exactly the classes they can open in the Students tab. `academicId` is required by that query
-   * and is the year the pool lives in.
+   * exactly the classes they can open in the Students tab.
+   *
+   * The year is resolved here rather than read off the tenant. `tenant.academicId` is only populated
+   * when a class has been *selected*, and a teacher opening the gallery has not selected anything —
+   * they are looking at all their own classes. Returning `[]` in that state is what made every
+   * teacher see "No pupils are available to claim for", even with pupils on their roster.
    */
-  const academicId = input.tenant.academicId;
+  const repo = new ResultsRepository(input.db, input.tenant);
+  const academicId =
+    input.tenant.academicId ?? (await repo.getActiveAcademicYear())?.id ?? null;
   if (academicId === null) return [];
 
-  const repo = new ResultsRepository(input.db, input.tenant);
   const classes = await repo.getAssignedClassSections({
     staffId,
     schoolId: input.tenant.schoolId,
