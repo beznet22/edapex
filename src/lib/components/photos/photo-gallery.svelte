@@ -7,6 +7,7 @@
   import * as Dialog from "$lib/components/ui/dialog";
   import * as Select from "$lib/components/ui/select";
   import PeopleSelect from "$lib/components/people/people-select.svelte";
+  import DialogShell from "$lib/components/people/dialog-shell.svelte";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import FolderUp from "@lucide/svelte/icons/folder-up";
   import UserCheck from "@lucide/svelte/icons/user-check";
@@ -66,11 +67,19 @@
     filter = $bindable("all"),
     /** Pool names, pushed up so the page can render them in its own filter menu. */
     pools: poolSummary = $bindable([]),
+    /** The class list, so the page's New menu can render its own class picker. */
+    classes: classList = $bindable([]),
+    /** Whether upload is allowed, pushed up so the New menu can hide the entry. */
+    canUpload: canUploadBound = $bindable(false),
+    /** Opens the upload dialog from the page's New menu. */
+    uploadOpen = $bindable(false),
   }: {
     canUpload?: boolean;
     canClearPool?: boolean;
     filter?: string;
     pools?: { key: string; label: string; count: number }[];
+    classes?: ClassOption[];
+    uploadOpen?: boolean;
   } = $props();
 
   const UNPLACED = "unplaced";
@@ -88,6 +97,7 @@
   let fileInput = $state<HTMLInputElement | null>(null);
   let uploadClass = $state("");
   let uploadSection = $state("");
+  let uploadFiles = $state<File[]>([]);
   let moveTarget = $state<PoolPhoto | null>(null);
   let moveClass = $state("");
   let moveSection = $state("");
@@ -137,8 +147,10 @@
         count: pool.photos.length,
       }));
       classes = body.classes ?? [];
+      classList = classes;
       unplacedCount = body.unplacedCount ?? 0;
       serverCanUpload = body.canUpload ?? false;
+      canUploadBound = serverCanUpload;
       serverCanClear = body.canClearPool ?? false;
     } catch {
       error = "Could not reach the server";
@@ -323,86 +335,117 @@
   }
 </script>
 
+
+{#snippet uploadFooter()}
+  <Button variant="outline" onclick={() => (uploadOpen = false)}>Cancel</Button>
+  <Button
+    disabled={busy === "upload" || uploadClass === "" || uploadSection === ""}
+    onclick={() => fileInput?.click()}
+  >
+    {busy === "upload" ? "Uploading…" : "Choose photos"}
+  </Button>
+{/snippet}
+
+{#snippet moveFooter()}
+  <Button variant="outline" onclick={() => (moveTarget = null)}>Cancel</Button>
+  <Button disabled={busy === "move" || !moveClass || !moveSection} onclick={submitMove}>
+    {busy === "move" ? "Moving…" : "File photo"}
+  </Button>
+{/snippet}
+
+{#snippet claimFooter()}
+  <Button variant="outline" onclick={() => (claimTarget = null)}>Cancel</Button>
+  <Button disabled={busy === "claim" || !claimStudentId} onclick={submitClaim}>
+    {busy === "claim" ? "Claiming…" : "Claim photo"}
+  </Button>
+{/snippet}
+
+{#snippet clearFooter()}
+  <Button variant="outline" onclick={() => (clearTarget = null)}>Cancel</Button>
+  <Button variant="destructive" disabled={busy === "clear"} onclick={submitClear}>
+    {busy === "clear" ? "Clearing…" : `Delete ${clearTarget?.photos.length ?? 0} photos`}
+  </Button>
+{/snippet}
+
+{#snippet uploadBody()}
+  <div class="grid gap-3 sm:grid-cols-2">
+    <label class="flex min-w-0 flex-col gap-1">
+      <span class="text-xs font-medium text-muted-foreground">Class</span>
+      <PeopleSelect
+        ariaLabel="Class to upload into"
+        value={uploadClass}
+        options={[...new Map(classes.map((c) => [String(c.classId), {
+          value: String(c.classId),
+          label: c.className ?? `Class ${c.classId}`,
+        }])).values()]}
+        placeholder="Select class"
+        onchange={(next) => {
+          uploadClass = next;
+          uploadSection = "";
+        }}
+      />
+    </label>
+    <label class="flex min-w-0 flex-col gap-1">
+      <span class="text-xs font-medium text-muted-foreground">Section</span>
+      <PeopleSelect
+        ariaLabel="Section to upload into"
+        value={uploadSection}
+        options={classes
+          .filter((c) => String(c.classId) === uploadClass)
+          .map((c) => ({
+            value: String(c.sectionId),
+            label: c.sectionName ?? `Section ${c.sectionId}`,
+          }))}
+        placeholder="Select section"
+        disabled={uploadClass === ""}
+        onchange={(next) => (uploadSection = next)}
+      />
+    </label>
+  </div>
+
+  <!--
+    A drop target, not just a file input. An admin arrives with a folder, and a dashed panel that
+    accepts a click or a drop is where a photo upload is expected to live.
+  -->
+  <label
+    class="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-4 py-8 text-center transition-colors hover:border-primary/40 hover:bg-primary/5"
+  >
+    <input
+      bind:this={fileInput}
+      type="file"
+      accept="image/jpeg,image/png,image/webp"
+      multiple
+      class="sr-only"
+      onchange={(event) => void upload(event.currentTarget.files)}
+    />
+    <FolderUp class="size-6 text-muted-foreground" />
+    <span class="text-sm font-medium text-foreground">Choose photos</span>
+    <span class="text-xs text-muted-foreground">
+      {uploadFiles.length > 0
+        ? `${uploadFiles.length} selected`
+        : "JPEG, PNG or WebP. You can select many at once."}
+    </span>
+  </label>
+{/snippet}
+
 <div class="space-y-4">
   {#if error}
-    <div class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+    <div
+      class="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+    >
       <TriangleAlert class="mt-0.5 size-4 shrink-0" />
       <p class="min-w-0 text-pretty">{error}</p>
     </div>
   {/if}
 
-  <!-- Upload: only rendered for admins, and refused server-side regardless. -->
-  {#if serverCanUpload}
-    <div class="rounded-xl border border-border bg-card p-3">
-      <div class="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end">
-        <div class="grid min-w-0 flex-1 gap-2 sm:grid-cols-2">
-          <label class="flex min-w-0 flex-col gap-1">
-            <span class="text-xs font-medium text-muted-foreground">Class</span>
-            <PeopleSelect
-              ariaLabel="Class to upload into"
-              value={uploadClass}
-              options={[...new Map(classes.map((c) => [String(c.classId), {
-                value: String(c.classId),
-                label: c.className ?? `Class ${c.classId}`,
-              }])).values()]}
-              placeholder="Select class"
-              onchange={(next) => {
-                uploadClass = next;
-                uploadSection = "";
-              }}
-            />
-          </label>
-          <label class="flex min-w-0 flex-col gap-1">
-            <span class="text-xs font-medium text-muted-foreground">Section</span>
-            <PeopleSelect
-              ariaLabel="Section to upload into"
-              value={uploadSection}
-              options={classes
-                .filter((c) => String(c.classId) === uploadClass)
-                .map((c) => ({
-                  value: String(c.sectionId),
-                  label: c.sectionName ?? `Section ${c.sectionId}`,
-                }))}
-              placeholder="Select section"
-              disabled={uploadClass === ""}
-              onchange={(next) => (uploadSection = next)}
-            />
-          </label>
-        </div>
-
-        <input
-          bind:this={fileInput}
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          multiple
-          class="sr-only"
-          onchange={(event) => void upload(event.currentTarget.files)}
-        />
-        <div class="flex shrink-0 gap-2">
-          <Button
-            variant="outline"
-            class="min-h-11 sm:min-h-9"
-            disabled={busy !== null}
-            onclick={pickFiles}
-          >
-            <FolderUp class="size-4" />
-            <span class="ms-1.5">Upload photos</span>
-          </Button>
-        </div>
-      </div>
-      <p class="mt-2 text-xs text-muted-foreground">
-        Photos go into that class's pool. Teachers claim them for their own pupils.
-      </p>
-    </div>
-  {/if}
-
   {#if unplacedCount > 0}
-    <div class="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3">
+    <div class="flex items-start gap-2 rounded-xl border border-border bg-muted/40 p-3">
       <FolderInput class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
       <p class="min-w-0 text-pretty text-xs text-muted-foreground">
         <span class="font-medium text-foreground">{unplacedCount} photos are unplaced.</span>
-        They came from an old import that stored no class, so nothing could file them automatically.
-        Use <span class="font-medium">Unplaced</span> below and move each one to its class.
+        They came from an old import that stored no class. Pick
+        <span class="font-medium">Unplaced</span> in the filter, then file each one or claim it for a
+        pupil.
       </p>
     </div>
   {/if}
@@ -412,80 +455,105 @@
       <Spinner class="size-4" /> Loading photos…
     </div>
   {:else if visiblePools.length === 0}
-    <div class="rounded-xl border border-border bg-card p-8 text-center">
-      <ImagePlus class="mx-auto size-6 text-muted-foreground" />
-      <p class="mt-2 text-sm font-medium text-foreground">No photos yet</p>
-      <p class="mt-1 text-xs text-muted-foreground">
+    <div class="rounded-2xl border border-border bg-card p-10 text-center">
+      <div
+        class="mx-auto flex size-12 items-center justify-center rounded-full bg-muted/60"
+      >
+        <ImagePlus class="size-6 text-muted-foreground" />
+      </div>
+      <p class="mt-3 text-sm font-medium text-foreground">No photos yet</p>
+      <p class="mt-1 text-pretty text-xs text-muted-foreground">
         {serverCanUpload
-          ? "Upload a class's photos above and teachers can claim them for their pupils."
+          ? "Add a class's photos and teachers can claim them for their pupils."
           : "Nothing has been added for your classes yet."}
       </p>
     </div>
   {:else}
     {#each visiblePools as pool (pool.key)}
-      <section class="space-y-2">
+      <section class="space-y-3">
         <div class="flex min-w-0 items-center justify-between gap-2">
-          <h3 class="min-w-0 truncate text-sm font-medium text-foreground">{pool.label}</h3>
-          <div class="flex shrink-0 items-center gap-2">
-            <span class="text-xs text-muted-foreground">{pool.photos.length} photo(s)</span>
-            {#if serverCanClear && pool.classId !== null && pool.photos.length > 0}
-              <Button
-                variant="ghost"
-                size="sm"
-                class="min-h-9 text-muted-foreground"
-                onclick={() => (clearTarget = pool)}
-              >
-                <Trash2 class="size-3.5" />
-                <span class="ms-1.5">Clear</span>
-              </Button>
-            {/if}
+          <div class="flex min-w-0 items-center gap-2">
+            <h3 class="min-w-0 truncate text-sm font-semibold text-foreground">{pool.label}</h3>
+            <span
+              class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground"
+            >
+              {pool.photos.length}
+            </span>
           </div>
+          {#if serverCanClear && pool.classId !== null && pool.photos.length > 0}
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              class="text-muted-foreground hover:text-destructive"
+              onclick={() => (clearTarget = pool)}
+              aria-label={`Clear the ${pool.label} pool`}
+              title="Clear this pool"
+            >
+              <Trash2 class="size-4" />
+            </Button>
+          {/if}
         </div>
 
         {#if pool.photos.length === 0}
-          <p class="rounded-lg border border-border bg-card p-4 text-xs text-muted-foreground">
+          <p class="rounded-xl border border-border bg-card p-4 text-xs text-muted-foreground">
             This pool is empty.
           </p>
         {:else}
-          <ul class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <ul class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {#each pool.photos as photo (photo.contentHash)}
-              <li class="group overflow-hidden rounded-xl border border-border bg-card">
-                <div class="relative aspect-square bg-muted/40">
+              <li
+                class="group relative overflow-hidden rounded-2xl border border-border bg-card shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-lg focus-within:ring-2 focus-within:ring-ring/50"
+              >
+                <div class="relative aspect-square overflow-hidden bg-muted/40">
                   <img
                     src={photo.url}
                     alt={photo.originalName ?? "Pool photo"}
                     loading="lazy"
-                    class="size-full object-cover"
+                    class="size-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
                   />
-                </div>
-                <div class="space-y-2 p-2">
-                  <p class="truncate text-xs text-muted-foreground" title={photo.originalName ?? ""}>
-                    {photo.originalName ?? "Untitled"}
-                  </p>
-                  <p class="text-[11px] text-muted-foreground">{formatSize(photo.size)}</p>
-                  <div class="flex gap-1">
+                  <!--
+                    The action sits on the photo and fades in on hover, so a dense grid stays
+                    scannable and the one thing available on a tile is obvious when you go for it.
+                    On touch there is no hover, so it stays visible below `sm`.
+                  -->
+                  <div
+                    class="pointer-events-none absolute inset-0 flex items-end justify-end bg-gradient-to-t from-black/50 via-transparent to-transparent p-2 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 max-sm:pointer-events-auto max-sm:opacity-100 max-sm:bg-none"
+                  >
                     {#if pool.key === UNPLACED}
                       <Button
-                        variant="outline"
-                        size="xs"
-                        class="min-h-8 flex-1"
+                        size="icon-sm"
+                        variant="secondary"
+                        class="pointer-events-auto shadow-md"
                         onclick={() => openMove(photo)}
+                        aria-label={`File ${photo.originalName ?? "photo"} into a class`}
+                        title="File into a class"
                       >
-                        <FolderInput class="size-3" />
-                        <span class="ms-1">File</span>
+                        <FolderInput class="size-4" />
                       </Button>
                     {:else}
                       <Button
-                        variant="outline"
-                        size="xs"
-                        class="min-h-8 flex-1"
+                        size="icon-sm"
+                        variant="secondary"
+                        class="pointer-events-auto shadow-md"
                         onclick={() => openClaim(photo, pool.key)}
+                        aria-label={`Claim ${photo.originalName ?? "photo"} for a pupil`}
+                        title="Claim for a pupil"
                       >
-                        <UserCheck class="size-3" />
-                        <span class="ms-1">Claim</span>
+                        <UserCheck class="size-4" />
                       </Button>
                     {/if}
                   </div>
+                </div>
+                <div class="space-y-0.5 p-2.5">
+                  <p
+                    class="truncate text-xs font-medium text-foreground"
+                    title={photo.originalName ?? ""}
+                  >
+                    {photo.originalName ?? "Untitled"}
+                  </p>
+                  <p class="text-[11px] tabular-nums text-muted-foreground">
+                    {formatSize(photo.size)}
+                  </p>
                 </div>
               </li>
             {/each}
@@ -496,114 +564,102 @@
   {/if}
 </div>
 
-<!-- File an unplaced photo into a class -->
-<Dialog.Root open={moveTarget !== null} onOpenChange={(next) => !next && (moveTarget = null)}>
-  <Dialog.Content class="sm:max-w-md">
-    <Dialog.Header>
-      <Dialog.Title>File this photo</Dialog.Title>
-      <Dialog.Description>
-        {moveTarget?.originalName ?? "Photo"} — choose the class it belongs to.
-      </Dialog.Description>
-    </Dialog.Header>
-    <div class="grid gap-2 sm:grid-cols-2">
-      <label class="flex min-w-0 flex-col gap-1">
-        <span class="text-xs font-medium text-muted-foreground">Class</span>
-        <PeopleSelect
-          ariaLabel="Class"
-          value={moveClass}
-          options={[...new Map(classes.map((c) => [String(c.classId), {
-            value: String(c.classId),
-            label: c.className ?? `Class ${c.classId}`,
-          }])).values()]}
-          placeholder="Select class"
-          onchange={(next) => {
-            moveClass = next;
-            moveSection = "";
-          }}
-        />
-      </label>
-      <label class="flex min-w-0 flex-col gap-1">
-        <span class="text-xs font-medium text-muted-foreground">Section</span>
-        <PeopleSelect
-          ariaLabel="Section"
-          value={moveSection}
-          options={classes
-            .filter((c) => String(c.classId) === moveClass)
-            .map((c) => ({
-              value: String(c.sectionId),
-              label: c.sectionName ?? `Section ${c.sectionId}`,
-            }))}
-          placeholder="Select section"
-          disabled={moveClass === ""}
-          onchange={(next) => (moveSection = next)}
-        />
-      </label>
-    </div>
-    <Dialog.Footer>
-      <Button variant="outline" onclick={() => (moveTarget = null)}>Cancel</Button>
-      <Button disabled={busy === "move"} onclick={submitMove}>
-        {busy === "move" ? "Moving…" : "File photo"}
-      </Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+<DialogShell
+  bind:open={uploadOpen}
+  title="Add class photos"
+  description="Photos go into that class's pool. Teachers claim them for their own pupils."
+  footer={uploadFooter}
+>
+  {@render uploadBody()}
+</DialogShell>
 
-<!-- Claim a pool photo for a pupil -->
-<Dialog.Root open={claimTarget !== null} onOpenChange={(next) => !next && (claimTarget = null)}>
-  <Dialog.Content class="sm:max-w-md">
-    <Dialog.Header>
-      <Dialog.Title>Claim this photo</Dialog.Title>
-      <Dialog.Description>
-        Pick the pupil this photo belongs to. It is removed from the pool once claimed.
-      </Dialog.Description>
-    </Dialog.Header>
-    {#if rosterLoading}
-      <p class="flex items-center gap-2 py-4 text-sm text-muted-foreground">
-        <Spinner class="size-4" /> Loading the class roster…
-      </p>
-    {:else if roster.length === 0}
-      <p class="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-        This class has no pupils yet.
-      </p>
-    {:else}
-      <Select.Root type="single" bind:value={claimStudentId}>
-        <Select.Trigger
-          aria-label="Pupil"
-          class="min-h-11 w-full justify-between rounded-md border border-border bg-background px-3 text-sm font-normal data-[placeholder]:text-muted-foreground"
-        >
-          {roster.find((s) => String(s.id) === claimStudentId)?.fullName ?? "Select a pupil"}
-        </Select.Trigger>
-        <Select.Content class="max-h-72">
-          {#each roster as pupil (pupil.id)}
-            <Select.Item value={String(pupil.id)} label={pupil.fullName ?? `#${pupil.id}`} />
-          {/each}
-        </Select.Content>
-      </Select.Root>
-    {/if}
-    <Dialog.Footer>
-      <Button variant="outline" onclick={() => (claimTarget = null)}>Cancel</Button>
-      <Button disabled={busy === "claim" || !claimStudentId} onclick={submitClaim}>
-        {busy === "claim" ? "Claiming…" : "Claim photo"}
-      </Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+<DialogShell
+  open={moveTarget !== null}
+  onInteractOutside={() => (moveTarget = null)}
+  onEscapeKeydown={() => (moveTarget = null)}
+  title="File this photo"
+  description={`${moveTarget?.originalName ?? "Photo"} — choose the class it belongs to.`}
+  footer={moveFooter}
+>
+  <div class="grid gap-3 sm:grid-cols-2">
+    <label class="flex min-w-0 flex-col gap-1">
+      <span class="text-xs font-medium text-muted-foreground">Class</span>
+      <PeopleSelect
+        ariaLabel="Class"
+        value={moveClass}
+        options={[...new Map(classes.map((c) => [String(c.classId), {
+          value: String(c.classId),
+          label: c.className ?? `Class ${c.classId}`,
+        }])).values()]}
+        placeholder="Select class"
+        onchange={(next) => {
+          moveClass = next;
+          moveSection = "";
+        }}
+      />
+    </label>
+    <label class="flex min-w-0 flex-col gap-1">
+      <span class="text-xs font-medium text-muted-foreground">Section</span>
+      <PeopleSelect
+        ariaLabel="Section"
+        value={moveSection}
+        options={classes
+          .filter((c) => String(c.classId) === moveClass)
+          .map((c) => ({
+            value: String(c.sectionId),
+            label: c.sectionName ?? `Section ${c.sectionId}`,
+          }))}
+        placeholder="Select section"
+        disabled={moveClass === ""}
+        onchange={(next) => (moveSection = next)}
+      />
+    </label>
+  </div>
+</DialogShell>
 
-<!-- Clear a pool -->
-<Dialog.Root open={clearTarget !== null} onOpenChange={(next) => !next && (clearTarget = null)}>
-  <Dialog.Content class="sm:max-w-md">
-    <Dialog.Header>
-      <Dialog.Title>Clear {clearTarget?.label}?</Dialog.Title>
-      <Dialog.Description>
-        This deletes every unclaimed photo in that pool. Claimed photos are already on pupil records
-        and are not affected.
-      </Dialog.Description>
-    </Dialog.Header>
-    <Dialog.Footer>
-      <Button variant="outline" onclick={() => (clearTarget = null)}>Cancel</Button>
-      <Button variant="destructive" disabled={busy === "clear"} onclick={submitClear}>
-        {busy === "clear" ? "Clearing…" : `Delete ${clearTarget?.photos.length ?? 0} photos`}
-      </Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+<DialogShell
+  open={claimTarget !== null}
+  onInteractOutside={() => (claimTarget = null)}
+  onEscapeKeydown={() => (claimTarget = null)}
+  title="Claim this photo"
+  description="Pick the pupil this photo belongs to. It is removed from the pool once claimed."
+  footer={claimFooter}
+>
+  {#if rosterLoading}
+    <p class="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+      <Spinner class="size-4" /> Loading the class roster…
+    </p>
+  {:else if roster.length === 0}
+    <p class="rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+      No pupils are available to claim for.
+    </p>
+  {:else}
+    <Select.Root type="single" bind:value={claimStudentId}>
+      <Select.Trigger
+        aria-label="Pupil"
+        class="min-h-11 w-full justify-between rounded-md border border-border bg-background px-3 text-sm font-normal data-[placeholder]:text-muted-foreground"
+      >
+        {roster.find((s) => String(s.id) === claimStudentId)?.fullName ?? "Select a pupil"}
+      </Select.Trigger>
+      <Select.Content class="max-h-72">
+        {#each roster as pupil (pupil.id)}
+          <Select.Item value={String(pupil.id)} label={pupil.fullName ?? `#${pupil.id}`} />
+        {/each}
+      </Select.Content>
+    </Select.Root>
+  {/if}
+</DialogShell>
+
+<DialogShell
+  open={clearTarget !== null}
+  onInteractOutside={() => (clearTarget = null)}
+  onEscapeKeydown={() => (clearTarget = null)}
+  title={`Clear ${clearTarget?.label ?? "pool"}?`}
+  description="This deletes every unclaimed photo in that pool. Claimed photos are already on pupil records and are not affected."
+  compact
+  footer={clearFooter}
+>
+  <p class="text-sm text-muted-foreground">
+    {clearTarget?.photos.length ?? 0} photo(s) will be removed from the pool.
+  </p>
+</DialogShell>

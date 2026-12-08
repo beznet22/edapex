@@ -32,7 +32,8 @@ type ClaimBody = {
   sectionId?: unknown;
 };
 
-const POOL_URL_RE = /^\/api\/photos\/pool-file\/(\d+)-(\d+)\/([a-f0-9]{16,128})\.([a-z0-9]+)$/i;
+const POOL_URL_RE =
+  /^\/api\/photos\/pool-file\/(?:(\d+)-(\d+)|(unplaced))\/([a-f0-9]{16,128})\.([a-z0-9]+)$/i;
 
 export const POST: RequestHandler = async ({ request, locals }) => {
   if (!locals.user) throw error(401, "Not signed in");
@@ -45,10 +46,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
   if (!match) throw error(400, "Pick a photo from the pool");
   if (!Number.isInteger(studentId) || studentId <= 0) throw error(400, "Pick a pupil");
 
-  const [, classRaw, sectionRaw, contentHash, extRaw] = match;
-  const poolKey = `${classRaw}-${sectionRaw}`;
-  const classId = Number(classRaw);
-  const sectionId = Number(sectionRaw);
+  const [, classRaw, sectionRaw, unplacedRaw, contentHash, extRaw] = match;
+  const fromUnplaced = unplacedRaw !== undefined;
+  const poolKey = fromUnplaced ? "unplaced" : `${classRaw}-${sectionRaw}`;
   const ext = extRaw.toLowerCase();
 
   const schoolId = locals.user.schoolId ?? 1;
@@ -59,20 +59,48 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     staffId: locals.user.staffId,
   });
 
-  // 1. May this viewer touch this class's pool at all?
-  const allowed = await resolvePhotoClasses({ db, user: locals.user, tenant });
-  if (
-    allowed !== null &&
-    !allowed.some((option) => option.classId === classId && option.sectionId === sectionId)
-  ) {
-    throw error(403, "That photo is not in one of your classes");
-  }
-
-  // 2. Is the pupil on *this* class's roster?
   const studentRepo = new StudentRepository(db, tenant);
-  const roster = await studentRepo.getStudentsByClassSection({ classId, sectionId });
-  const pupil = roster?.find((student) => student.id === studentId);
-  if (!pupil) throw error(403, "That pupil is not in this class");
+  const allowed = await resolvePhotoClasses({ db, user: locals.user, tenant });
+
+  if (fromUnplaced) {
+    /**
+     * An unplaced photo has no class, so the **pupil** decides which roster to check.
+     *
+     * This is what lets a teacher pull their own pupil's photo out of the queue: the photo is not
+     * tied to a room yet, but the child is, and a teacher may only claim for a child on a roster
+     * they teach.
+     */
+    const academicId = tenant.academicId;
+    if (academicId === null) throw error(400, "No active academic year");
+    const pupil = await studentRepo.getStudentForEdit({ studentId, schoolId, academicId });
+    if (!pupil) throw error(404, "That pupil was not found");
+
+    const pupilClass = { classId: pupil.classId, sectionId: pupil.sectionId };
+    if (
+      allowed !== null &&
+      !allowed.some(
+        (option) =>
+          option.classId === pupilClass.classId && option.sectionId === pupilClass.sectionId
+      )
+    ) {
+      throw error(403, "That pupil is not in one of your classes");
+    }
+  } else {
+    // 1. May this viewer touch this class's pool at all?
+    const classId = Number(classRaw);
+    const sectionId = Number(sectionRaw);
+    if (
+      allowed !== null &&
+      !allowed.some((option) => option.classId === classId && option.sectionId === sectionId)
+    ) {
+      throw error(403, "That photo is not in one of your classes");
+    }
+
+    // 2. Is the pupil on *this* class's roster?
+    const roster = await studentRepo.getStudentsByClassSection({ classId, sectionId });
+    const pupil = roster?.find((student) => student.id === studentId);
+    if (!pupil) throw error(403, "That pupil is not in this class");
+  }
 
   // 3. Is the photo really there?
   const photo = await readPoolPhoto({ schoolId, key: poolKey, hash: contentHash, ext });
@@ -97,7 +125,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
   await removePoolPhoto({ schoolId, key: poolKey, contentHash, ext });
 
   console.log(
-    `[photos:claim] user=${locals.user.id} class=${classId}/${sectionId} student=${studentId}`
+    `[photos:claim] user=${locals.user.id} pool=${poolKey} student=${studentId}`
   );
 
   return json({ success: true, photoUrl });

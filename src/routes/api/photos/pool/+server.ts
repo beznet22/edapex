@@ -48,11 +48,18 @@ export const GET: RequestHandler = async ({ locals, url }) => {
           new ScopedRepositoryProvider(db, tenant)
         ).listClassSections({ schoolId, academicId });
 
+  /**
+   * `unplaced` is visible to **everyone**.
+   *
+   * It was admin-only on the theory that a queue with no class cannot be matched to a roster. That
+   * was wrong for how the school actually works: a teacher recognises their own pupils in those
+   * photos, and hiding the queue made them unusable. A teacher still cannot claim an unplaced photo
+   * to a pupil they do not teach — the claim is checked against the pupil's class — but they can see
+   * the queue and pull their own pupils' photos out of it.
+   */
   const pools = (await listPhotoPools({ schoolId })).filter((pool) => {
-    // An admin sees everything, including the unplaced sorting queue.
+    if (pool.key === UNPLACED_POOL) return true;
     if (allowed === null) return true;
-    // Teachers never see `unplaced`: it is an admin surface, and nothing in it can match a roster.
-    if (pool.key === UNPLACED_POOL) return false;
     if (pool.classId === null || pool.sectionId === null) return false;
     return allowed.some(
       (option) => option.classId === pool.classId && option.sectionId === pool.sectionId
@@ -92,11 +99,12 @@ export const GET: RequestHandler = async ({ locals, url }) => {
       canUpload: permissions.canUpload,
       canClearPool: permissions.canClearPool,
       canSeeAllClasses: permissions.canSeeAllClasses,
+      /** Filing an unplaced photo into a class stays admin-only; claiming does not. */
+      canFile: permissions.canUpload,
       /** Every class this viewer may file photos into; empty when they may see everything. */
       classes: classNames,
       pools: withPhotos,
-      unplacedCount:
-        allowed === null ? (await listPoolPhotos({ schoolId, key: UNPLACED_POOL })).length : 0,
+      unplacedCount: (await listPoolPhotos({ schoolId, key: UNPLACED_POOL })).length,
     },
     { headers: { "cache-control": "no-store" } }
   );

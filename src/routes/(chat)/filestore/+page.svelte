@@ -94,6 +94,18 @@
 	 */
 	let photoPoolFilter = $state("all");
 	let photoPools = $state<{ key: string; label: string; count: number }[]>([]);
+
+	/**
+	 * Uploading into a class pool.
+	 *
+	 * The gallery reports these, so the New menu can offer a single class-aware entry rather than
+	 * the old pair that wrote to a year-wide folder with no class at all.
+	 */
+	let photoCanUpload = $state(false);
+	let photoUploadOpen = $state(false);
+	let photoClasses = $state<
+		{ classId: number; sectionId: number; className: string | null; sectionName: string | null }[]
+	>([]);
 	let statusFilter = $state<Set<string>>(new Set());
 	// TODO: re-plan categoryMulti filter — placeholder stubs to satisfy
 	// type checking of the disabled dropdown section below.
@@ -109,8 +121,6 @@
 	let noteBody = $state("");
 	let noteSaving = $state(false);
 	let fileInputRef = $state<HTMLInputElement | null>(null);
-	let importPhotosInputRef = $state<HTMLInputElement | null>(null);
-	let importPhotosFolderInputRef = $state<HTMLInputElement | null>(null);
 	let deleteDialogOpen = $state(false);
 	let isExtracting = $state(false);
 	let isFormatting = $state(false);
@@ -820,35 +830,6 @@
 		await queueUpload(files);
 	}
 
-	async function handleImportPhotos(event: Event) {
-		const input = event.currentTarget as HTMLInputElement;
-		if (!input.files || input.files.length === 0) return;
-		const files = Array.from(input.files).map((f) => ({ file: f, name: f.name }));
-		input.value = ""; // reset so the same files can be re-picked
-		if (files.length === 0) return;
-		const tenant = serializeTenant({
-			schoolId: data.tenant.schoolId,
-			userId: data.tenant.userId,
-			designationId: data.tenant.designationId,
-			staffId: data.tenant.staffId,
-			classId: data.tenant.classId,
-			sectionId: data.tenant.sectionId,
-			examTypeId: data.tenant.examTypeId,
-			academicId: data.tenant.academicId,
-			className: data.tenant.className,
-			sectionName: data.tenant.sectionName,
-			academicYearTitle: data.tenant.academicYearTitle,
-			userRole: data.tenant.userRole,
-		});
-		backgroundTasks.runTask({
-			kind: "import-photos",
-			files,
-			tenant,
-		});
-		toast.info(
-			`Importing ${files.length} file${files.length === 1 ? "" : "s"} to shared/photos/…`,
-		);
-	}
 
 	async function handleClaim(item: SearchableItem) {
 		if (isClaiming) return;
@@ -1191,21 +1172,36 @@
 						/>
 						<Input
 							type="search"
-							placeholder="Search library"
-							class="pl-11 h-10 w-full sm:w-80 bg-muted/40 border border-border/40 rounded-full text-sm font-medium focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:bg-background transition-all"
+							placeholder="Search photos"
+							class="pl-10 sm:pl-11 h-10 w-full min-w-0 sm:w-80 bg-muted/40 border border-border/40 rounded-full text-sm font-medium focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:bg-background transition-all"
 							bind:value={searchQuery}
 						/>
 					</div>
 
+					{#if photoCanUpload}
+						<!--
+							A direct control on mobile. Reaching into a menu to add photos is the main
+							thing an admin does here, and a menu is a poor primary action on a phone.
+						-->
+						<Button
+							class="h-10 gap-1.5 rounded-full px-3 sm:hidden"
+							onclick={() => (photoUploadOpen = true)}
+							aria-label="Add class photos"
+						>
+							<ImageUp class="size-4" />
+							<span class="hidden xs:inline">Photos</span>
+						</Button>
+					{/if}
 					<DropdownMenu.Root>
 						<DropdownMenu.Trigger>
 							{#snippet child({ props })}
 								<button
 									{...props}
 									type="button"
-									class="h-10 px-4 rounded-full font-bold text-sm gap-1.5 bg-primary text-primary-foreground hover:opacity-90 active:opacity-80 transition-opacity inline-flex items-center"
+									aria-label="New"
+									class="h-10 px-3 sm:px-4 rounded-full font-bold text-sm gap-1.5 bg-primary text-primary-foreground hover:opacity-90 active:opacity-80 transition-opacity inline-flex items-center"
 								>
-									New
+									<span class="hidden sm:inline">New</span>
 									<ChevronDown class="h-4 w-4 opacity-80" />
 								</button>
 							{/snippet}
@@ -1224,27 +1220,20 @@
 								/>
 								Upload files
 							</DropdownMenu.Item>
-							{#if canImportShared}
-								<DropdownMenu.Separator
-									class="my-2 h-px bg-border/60"
-								/>
+							{#if photoCanUpload}
+								<DropdownMenu.Separator class="my-2 h-px bg-border/60" />
+								<!--
+									One entry, not two. "Import photos" and "Import photo folder" both wrote to
+									a single year-wide `shared/photos/` and never asked which class the photos
+									were for — so nothing could be filed and a teacher could not tell which were
+									theirs. This asks for the class first, then accepts a selection or a folder.
+								-->
 								<DropdownMenu.Item
-									onclick={() => importPhotosInputRef?.click()}
+									onclick={() => (photoUploadOpen = true)}
 									class="px-3 py-2.5 rounded-lg text-sm font-medium cursor-pointer"
 								>
-									<ImageUp
-										class="h-4 w-4 mr-3 text-muted-foreground"
-									/>
-									Import photos
-								</DropdownMenu.Item>
-								<DropdownMenu.Item
-									onclick={() => importPhotosFolderInputRef?.click()}
-									class="px-3 py-2.5 rounded-lg text-sm font-medium cursor-pointer"
-								>
-									<FolderUp
-										class="h-4 w-4 mr-3 text-muted-foreground"
-									/>
-									Import photo folder
+									<ImageUp class="h-4 w-4 mr-3 text-muted-foreground" />
+									Add class photos
 								</DropdownMenu.Item>
 							{/if}
 							<DropdownMenu.Item
@@ -1264,21 +1253,6 @@
 						multiple
 						class="hidden"
 						onchange={handleFileUpload}
-					/>
-					<input
-						bind:this={importPhotosInputRef}
-						type="file"
-						accept="image/*"
-						multiple
-						class="hidden"
-						onchange={handleImportPhotos}
-					/>
-					<input
-						bind:this={importPhotosFolderInputRef}
-						type="file"
-						webkitdirectory
-						class="hidden"
-						onchange={handleImportPhotos}
 					/>
 				</div>
 			</header>
@@ -1392,7 +1366,7 @@
 									<button
 										{...props}
 										type="button"
-										aria-label="Filter"
+										aria-label="Filter photos by pool"
 										class={cn(
 											"h-9 px-3 sm:px-4 inline-flex items-center gap-1.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors text-xs font-bold uppercase tracking-wider",
 											activeFilterCount > 0 &&
@@ -1647,7 +1621,13 @@
 					The claim gallery is its own surface: it reads the photo pools, not the workspace
 					manifest, and its actions (file, claim, clear) do not belong on an artifact card.
 				-->
-				<PhotoGallery bind:filter={photoPoolFilter} bind:pools={photoPools} />
+				<PhotoGallery
+					bind:filter={photoPoolFilter}
+					bind:pools={photoPools}
+					bind:classes={photoClasses}
+					bind:canUpload={photoCanUpload}
+					bind:uploadOpen={photoUploadOpen}
+				/>
 			{:else if !data.files}
 				<div
 					class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5"
