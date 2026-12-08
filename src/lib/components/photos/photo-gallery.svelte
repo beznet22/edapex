@@ -12,8 +12,7 @@
   import UserCheck from "@lucide/svelte/icons/user-check";
   import FolderInput from "@lucide/svelte/icons/folder-input";
   import Trash2 from "@lucide/svelte/icons/trash-2";
-  import Images from "@lucide/svelte/icons/images";
-  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+    import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
 
   /**
    * The photo claim gallery.
@@ -58,9 +57,20 @@
   let {
     canUpload = false,
     canClearPool = false,
+    /**
+     * The pool the page's filter control has selected. `"all"` shows everything.
+     *
+     * Owned by the page because the control lives in the page toolbar, alongside the search box and
+     * the New menu — the gallery should not grow a second set of filters underneath it.
+     */
+    filter = $bindable("all"),
+    /** Pool names, pushed up so the page can render them in its own filter menu. */
+    pools: poolSummary = $bindable([]),
   }: {
     canUpload?: boolean;
     canClearPool?: boolean;
+    filter?: string;
+    pools?: { key: string; label: string; count: number }[];
   } = $props();
 
   const UNPLACED = "unplaced";
@@ -70,7 +80,6 @@
   let pools = $state<Pool[]>([]);
   let classes = $state<ClassOption[]>([]);
   let unplacedCount = $state(0);
-  let activeFilter = $state<string>("all");
   /** Viewer permissions come from the server, so the UI cannot disagree with what it may do. */
   let serverCanUpload = $state(canUpload);
   let serverCanClear = $state(canClearPool);
@@ -98,7 +107,7 @@
   );
 
   const visiblePools = $derived(
-    activeFilter === "all" ? pools : pools.filter((pool) => pool.key === activeFilter)
+    filter === "all" ? pools : pools.filter((pool) => pool.key === filter)
   );
 
   const totalPhotos = $derived(pools.reduce((sum, pool) => sum + pool.photos.length, 0));
@@ -122,6 +131,11 @@
         return;
       }
       pools = body.pools ?? [];
+      poolSummary = pools.map((pool) => ({
+        key: pool.key,
+        label: pool.label,
+        count: pool.photos.length,
+      }));
       classes = body.classes ?? [];
       unplacedCount = body.unplacedCount ?? 0;
       serverCanUpload = body.canUpload ?? false;
@@ -392,30 +406,6 @@
       </p>
     </div>
   {/if}
-
-  <div class="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-    <div class="flex flex-wrap items-center gap-1.5">
-      <Button
-        variant={activeFilter === "all" ? "default" : "outline"}
-        size="sm"
-        class="min-h-9"
-        onclick={() => (activeFilter = "all")}
-      >
-        <Images class="size-3.5" />
-        <span class="ms-1.5">All ({totalPhotos})</span>
-      </Button>
-      {#each pools as pool (pool.key)}
-        <Button
-          variant={activeFilter === pool.key ? "default" : "outline"}
-          size="sm"
-          class="min-h-9"
-          onclick={() => (activeFilter = pool.key)}
-        >
-          {pool.label} ({pool.photos.length})
-        </Button>
-      {/each}
-    </div>
-  </div>
 
   {#if loading}
     <div class="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">

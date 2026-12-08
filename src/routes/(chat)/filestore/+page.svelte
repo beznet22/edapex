@@ -21,6 +21,7 @@
 	import FileText from "@lucide/svelte/icons/file-text";
 	import FileQuestion from "@lucide/svelte/icons/file-question";
 	import FolderOpen from "@lucide/svelte/icons/folder-open";
+	import Images from "@lucide/svelte/icons/images";
 	import PhotoGallery from "$lib/components/photos/photo-gallery.svelte";
 	import Table2 from "@lucide/svelte/icons/table-2";
 	import Presentation from "@lucide/svelte/icons/presentation";
@@ -83,6 +84,16 @@
 	let categoryFilter = $state<
 		"all" | "photos" | "images" | "pdf" | "marksheet" | "shared" | "files"
 	>("photos");
+
+	/**
+	 * Which photo pool the gallery shows.
+	 *
+	 * Owned here because the filter control lives in this toolbar, next to search and New. The
+	 * gallery reports the pools upward so the menu can list them; `unplaced` appears as its own
+	 * entry, which is how an admin finds the photos that arrived without a class.
+	 */
+	let photoPoolFilter = $state("all");
+	let photoPools = $state<{ key: string; label: string; count: number }[]>([]);
 	let statusFilter = $state<Set<string>>(new Set());
 	// TODO: re-plan categoryMulti filter — placeholder stubs to satisfy
 	// type checking of the disabled dropdown section below.
@@ -1361,26 +1372,17 @@
 				</div>
 			{:else}
 				<div class="flex items-center justify-between gap-3 flex-wrap">
-					<nav
-						class="flex items-center gap-1 sm:gap-2"
-						aria-label="File categories"
-					>
-						{#each [{ id: "photos", label: "Photos" }, { id: "all", label: "All" }, { id: "images", label: "Images" }, { id: "pdf", label: "PDF" }, { id: "marksheet", label: "MarkSheet" }, { id: "shared", label: "Shared" }, { id: "files", label: "Files" }] as tab (tab.id)}
-							<button
-								type="button"
-								onclick={() =>
-									(categoryFilter =
-										tab.id as typeof categoryFilter)}
-								class={cn(
-									"h-9 px-4 rounded-full text-sm font-bold transition-colors",
-									categoryFilter === tab.id
-										? "bg-primary text-primary-foreground"
-										: "text-muted-foreground hover:text-foreground hover:bg-muted/40",
-								)}
-							>
-								{tab.label}
-							</button>
-						{/each}
+					<!--
+						Photos is the only surface while the library is being rebuilt. The artifact
+						tabs, status filters and view toggle below served the old browser and are
+						hidden rather than deleted, so they can come back deliberately.
+					-->
+					<nav class="flex items-center gap-1 sm:gap-2" aria-label="File categories">
+						<span
+							class="h-9 px-4 inline-flex items-center rounded-full text-sm font-bold bg-primary text-primary-foreground"
+						>
+							Photos
+						</span>
 					</nav>
 
 					<div class="flex items-center gap-1">
@@ -1398,14 +1400,17 @@
 										)}
 									>
 										<Funnel class="h-4 w-4" />
-										<span class="hidden sm:inline"
-											>Filter</span
-										>
-										{#if activeFilterCount > 0}
+										<span class="hidden sm:inline">
+											{photoPoolFilter === "all"
+												? "Filter"
+												: (photoPools.find((p) => p.key === photoPoolFilter)
+														?.label ?? "Filter")}
+										</span>
+										{#if photoPoolFilter !== "all"}
 											<span
 												class="h-4 min-w-4 px-1 grid place-items-center rounded-full bg-primary text-primary-foreground text-[10px] font-black tabular-nums"
 											>
-												{activeFilterCount}
+												1
 											</span>
 										{/if}
 									</button>
@@ -1416,7 +1421,45 @@
 								sideOffset={8}
 								class="w-80 rounded-2xl p-2 bg-popover border border-border/60 shadow-2xl"
 							>
-								{#if data.termOptions.length > 0}
+								<!--
+									Pools, not artifacts. The exam-term and status groups below belong to
+									the old browser; they filter fields the photo gallery does not have.
+								-->
+								<DropdownMenu.Group>
+									<DropdownMenu.GroupHeading
+										class="px-3 py-2 text-[10px] font-black uppercase tracking-widest text-muted-foreground/70"
+									>
+										Photos
+									</DropdownMenu.GroupHeading>
+									<DropdownMenu.RadioGroup
+										value={photoPoolFilter}
+										onValueChange={(value) => (photoPoolFilter = value)}
+									>
+										<DropdownMenu.RadioItem
+											value="all"
+											class="px-3 py-2.5 rounded-lg text-sm font-medium cursor-pointer"
+										>
+											<Images class="h-4 w-4 mr-3 text-muted-foreground" />
+											All photos
+										</DropdownMenu.RadioItem>
+										{#each photoPools as pool (pool.key)}
+											<DropdownMenu.RadioItem
+												value={pool.key}
+												class="px-3 py-2.5 rounded-lg text-sm font-medium cursor-pointer"
+											>
+												<FolderOpen
+													class="h-4 w-4 mr-3 text-muted-foreground"
+												/>
+												{pool.label}
+												<span class="ml-auto text-xs text-muted-foreground">
+													{pool.count}
+												</span>
+											</DropdownMenu.RadioItem>
+										{/each}
+									</DropdownMenu.RadioGroup>
+								</DropdownMenu.Group>
+
+								{#if false && data.termOptions.length > 0}
 									<DropdownMenu.Group>
 										<DropdownMenu.GroupHeading
 											class="px-3 py-2 text-[10px] font-black uppercase tracking-widest text-muted-foreground/70"
@@ -1604,7 +1647,7 @@
 					The claim gallery is its own surface: it reads the photo pools, not the workspace
 					manifest, and its actions (file, claim, clear) do not belong on an artifact card.
 				-->
-				<PhotoGallery />
+				<PhotoGallery bind:filter={photoPoolFilter} bind:pools={photoPools} />
 			{:else if !data.files}
 				<div
 					class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5"
