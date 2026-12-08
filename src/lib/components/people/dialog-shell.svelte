@@ -25,6 +25,14 @@
     /** Passed to the primitive — lets a caller block dismissal during a long write. */
     onInteractOutside,
     onEscapeKeydown,
+    /**
+     * Hides the corner close button.
+     *
+     * Needed for a dialog that genuinely must be answered — a forced password change, for instance.
+     * Blocking an outside click while leaving a close button is theatre: the one control a person
+     * reaches for would still dismiss it.
+     */
+    dismissible = true,
     footer,
     children,
   }: {
@@ -35,6 +43,7 @@
     compact?: boolean;
     onInteractOutside?: DialogPrimitive.ContentProps["onInteractOutside"];
     onEscapeKeydown?: DialogPrimitive.ContentProps["onEscapeKeydown"];
+    dismissible?: boolean;
     footer?: Snippet;
     children: Snippet;
   } = $props();
@@ -47,6 +56,7 @@
       : 'sm:max-w-lg'}"
     {onInteractOutside}
     {onEscapeKeydown}
+    showCloseButton={dismissible}
   >
     <!--
       Padding lives on the three regions, not the content box, so the body scrolls while the header and

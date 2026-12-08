@@ -63,6 +63,13 @@ export type StaffDepartment = {
 
 export type StaffRow = typeof smStaffs.$inferSelect;
 
+/**
+ * The opt-in shortcut. Deliberately not the default: one shared password across every new account
+ * means a single leak opens all of them, so it is only used when an admin explicitly asks for it —
+ * and the account is then flagged, so the teacher is made to choose their own at next sign-in.
+ */
+export const DEFAULT_STAFF_PASSWORD = "123456";
+
 export class StaffRepository extends BaseRepository {
   /** Slice 1: Fetch a staff row by id. Replaces raw `staffRepo.db.select(...).from(smStaffs)` in manageAccessLogic (B10). */
   async getById(teacherId: number): Promise<StaffRow | null> {
@@ -109,6 +116,8 @@ export class StaffRepository extends BaseRepository {
   }
 
   async createStaff(input: {
+    /** Use the shared default password instead of a random one. */
+    useDefaultPassword?: boolean;
     firstName: string;
     lastName: string;
     email: string;
@@ -131,7 +140,18 @@ export class StaffRepository extends BaseRepository {
     return this.withErrorHandling(async () => {
       const schoolId = input.schoolId || 1;
       const fullName = `${input.firstName} ${input.lastName}`.trim();
-      const password = Math.random().toString(36).slice(-8); // Temporary password
+
+      /**
+       * Random by default; `123456` only when the admin asks for it.
+       *
+       * A fixed default for every account is a real weakness — one leaked credential opens every
+       * new staff login — so the shortcut is opt-in and always marks the account as needing a
+       * change. `is_registered = 0` drives the forced-change prompt at next sign-in, which means the
+       * shortcut is a convenience for the admin, not a permanent state for the teacher.
+       */
+      const password = input.useDefaultPassword
+        ? DEFAULT_STAFF_PASSWORD
+        : Math.random().toString(36).slice(-8);
 
       const [user] = await this.db.insert(users).values({
         fullName,
@@ -142,6 +162,12 @@ export class StaffRepository extends BaseRepository {
         activeStatus: 1,
         schoolId,
         walletBalance: 0,
+        /**
+         * `0` = "this login still carries a password somebody else chose", which is what the
+         * forced-change prompt keys off. True for both the random and the `123456` case: in each,
+         * the admin knows the password and the teacher never picked one.
+         */
+        isRegistered: 0,
       });
 
       const userId = user.insertId;
@@ -170,6 +196,7 @@ export class StaffRepository extends BaseRepository {
         fullName,
         email: input.email,
         password, // Return plain password for the UI to show once
+        usedDefaultPassword: input.useDefaultPassword === true,
       };
     }, "createStaff");
   }

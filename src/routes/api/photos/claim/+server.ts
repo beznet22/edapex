@@ -186,6 +186,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
       studentRepo,
       studentId,
       uploadedBy: locals.user.staffId ?? 0,
+      // The pupil now points at the new photo; clearing it here would wipe what was just claimed.
+      clearStudentPhoto: false,
     }).catch(() => undefined);
   }
 

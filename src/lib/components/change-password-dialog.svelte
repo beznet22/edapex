@@ -13,7 +13,18 @@
    * onboarding moved to `/people` the password field would have gone with it — it was the only place
    * in the app that offered one, so it is extracted here rather than quietly lost.
    */
-  let { open = $bindable(false) }: { open?: boolean } = $props();
+  let {
+    open = $bindable(false),
+    /**
+     * When true the dialog cannot be dismissed without setting a password.
+     *
+     * Used for a staff account created with a password somebody else chose — the admin knows it, so
+     * the teacher must replace it before using the app. Every escape (outside click, Escape, the
+     * close button) is blocked rather than merely discouraged, because a prompt that can be waved
+     * away is a prompt that will be.
+     */
+    required = false,
+  }: { open?: boolean; required?: boolean } = $props();
 
   let password = $state("");
   let confirm = $state("");
@@ -61,9 +72,14 @@
 
 <DialogShell
   bind:open
-  title="Change password"
-  description="The new password is used the next time you sign in."
+  title={required ? "Choose your password" : "Change password"}
+  description={required
+    ? "Your account was created with a temporary password. Set your own to continue."
+    : "The new password is used the next time you sign in."}
   compact
+  onInteractOutside={required ? (event) => event.preventDefault() : undefined}
+  onEscapeKeydown={required ? (event) => event.preventDefault() : undefined}
+  dismissible={!required}
 >
   {#if error}
     <p class="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">

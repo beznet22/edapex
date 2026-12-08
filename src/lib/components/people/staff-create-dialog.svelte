@@ -80,6 +80,7 @@
   };
 
   let step = $state<"paste" | "confirm">("paste");
+  let useDefaultPassword = $state(false);
   let form = $state<StaffFormValue>({ ...EMPTY });
   let pasted = $state("");
   let reading = $state(false);
@@ -90,6 +91,7 @@
     if (open) {
       step = "paste";
       form = { ...EMPTY };
+      useDefaultPassword = false;
       pasted = "";
       readError = null;
       preview = null;
@@ -205,6 +207,7 @@
     if (!canCreate) return;
     const payload = new FormData();
     for (const [key, value] of Object.entries(form)) payload.set(key, value);
+    if (useDefaultPassword) payload.set("useDefaultPassword", "on");
     onsubmit(payload);
   }
 
@@ -381,6 +384,29 @@
           oninput={(event) => field("experience", event.currentTarget.value)}
         />
       </FormField>
+
+      <!--
+        Opt-in shortcut. A random password is the default because one shared default across every
+        new account means a single leak opens all of them. When it is used, the account is flagged
+        and the teacher is made to choose their own password at next sign-in.
+      -->
+      <label
+        class="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-card p-3 sm:col-span-2"
+      >
+        <input
+          type="checkbox"
+          class="mt-0.5 size-4 shrink-0"
+          checked={useDefaultPassword}
+          onchange={(event) => (useDefaultPassword = event.currentTarget.checked)}
+        />
+        <span class="min-w-0">
+          <span class="block text-sm font-medium text-foreground">Use the default password</span>
+          <span class="block text-pretty text-xs text-muted-foreground">
+            Sets it to <span class="font-mono font-medium">123456</span>. The staff member must change
+            it the next time they sign in. Leave unticked for a random password.
+          </span>
+        </span>
+      </label>
     </form>
 
     {#if blockers.length > 0}

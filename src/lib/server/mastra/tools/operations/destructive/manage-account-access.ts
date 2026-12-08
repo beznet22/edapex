@@ -114,7 +114,9 @@ export const manageAccessLogic = async (context: MastraToolContext, input: Manag
           };
         }
         const finalPassword = newPassword || Math.random().toString(36).slice(-8);
-        await authRepo.updateUserPassword(student.userId, hashPwd(finalPassword));
+        await authRepo.updateUserPassword(student.userId, hashPwd(finalPassword), {
+          chosenByUser: false,
+        });
         result = { password: finalPassword };
       }
     } else if (targetType === "staff") {
@@ -141,7 +143,9 @@ export const manageAccessLogic = async (context: MastraToolContext, input: Manag
           };
         }
         const finalPassword = newPassword || Math.random().toString(36).slice(-8);
-        await authRepo.updateUserPassword(staff.userId, hashPwd(finalPassword));
+        await authRepo.updateUserPassword(staff.userId, hashPwd(finalPassword), {
+          chosenByUser: false,
+        });
         result = { password: finalPassword };
       }
     } else {

@@ -12,6 +12,7 @@
   import { page } from "$app/state";
   import InspectorProvider from "$lib/components/workspace/InspectorProvider.svelte";
   import WorkspacePaneGroup from "$lib/components/workspace/WorkspacePaneGroup.svelte";
+  import ChangePasswordDialog from "$lib/components/change-password-dialog.svelte";
   import type { LayoutData } from "./$types.js";
 
   let { data, children } = $props<{
@@ -20,6 +21,9 @@
   }>();
 
   let sidebarOpen = $state(!data.sidebarCollapsed);
+
+  /** Opens the forced password change; it closes itself once a password is set. */
+  let mustChangePassword = $state(true);
 
   let {
     user,
@@ -131,3 +135,15 @@
     </InspectorProvider>
   </Sidebar.Inset>
 </Sidebar.Provider>
+
+<!--
+  A staff login created with a password somebody else chose must be replaced before the app is
+  usable. Mounted here because this layout wraps every authenticated screen, so there is no route a
+  person can reach without passing it. The dialog blocks its own dismissal while `required`.
+
+  `isRegistered === 0` has always meant "has not finished setting up"; nothing gated on it before,
+  which is what makes it the right flag rather than a new column.
+-->
+{#if data.user?.isRegistered === 0}
+  <ChangePasswordDialog bind:open={mustChangePassword} required />
+{/if}

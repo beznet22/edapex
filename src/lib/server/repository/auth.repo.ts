@@ -134,8 +134,27 @@ export class AuthRepository extends BaseRepository {
   /**
    * Update user password
    */
-  async updateUserPassword(userId: number, hashedPassword: string) {
-    await this.db.update(users).set({ password: hashedPassword }).where(eq(users.id, userId));
+  /**
+   * Sets a new password.
+   *
+   * `chosenByUser` is the distinction that matters and it is not cosmetic: choosing your own
+   * password finishes setup, so it clears the forced-change prompt. An **admin reset** does not —
+   * the account again holds a password somebody else knows, so the prompt must come back. Folding
+   * both into one behaviour would either re-prompt forever after a legitimate change, or silently
+   * drop the requirement after a reset.
+   */
+  async updateUserPassword(
+    userId: number,
+    hashedPassword: string,
+    options: { chosenByUser?: boolean } = {}
+  ) {
+    await this.db
+      .update(users)
+      .set({
+        password: hashedPassword,
+        ...(options.chosenByUser === false ? { isRegistered: 0 } : { isRegistered: 1 }),
+      })
+      .where(eq(users.id, userId));
   }
 
   /**

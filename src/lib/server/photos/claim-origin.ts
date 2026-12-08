@@ -133,30 +133,57 @@ export async function releaseClaimedPhoto(input: {
   studentRepo: { updateStudentPhoto(studentId: number, path: string): Promise<boolean> };
   studentId: number;
   uploadedBy: number;
+  /**
+   * Whether to clear `sm_students.student_photo`.
+   *
+   * `true` for a standalone release — the pupil no longer has a photo.
+   * **`false` when releasing the *previous* photo during a replacement**, because by then the pupil
+   * already points at the newly claimed one and clearing it would wipe the photo just saved.
+   */
+  clearStudentPhoto?: boolean;
 }): Promise<{ poolKey: PoolKey } | null> {
-  const origin = await readClaimOrigin(input.photoUrl);
-  if (!origin) return null;
-
   const filePath = claimedPhotoPath(input.photoUrl);
   if (!filePath) return null;
   if (!(await claimedPhotoExists(input.photoUrl))) return null;
+
+  /**
+   * Where it goes.
+   *
+   * The recorded pool when there is one. Otherwise `unplaced` — a photo claimed before origins were
+   * tracked still has to go *somewhere*, and the sorting queue is the only honest destination: an
+   * admin sees it there and files it by eye, which is exactly what that queue is for.
+   */
+  const origin = await readClaimOrigin(input.photoUrl);
+  const hashMatch = /([a-f0-9]{16,128})\.([a-z0-9]+)$/i.exec(input.photoUrl);
+  const fallback = hashMatch
+    ? { poolKey: "unplaced" as PoolKey, contentHash: hashMatch[1], ext: hashMatch[2].toLowerCase() }
+    : null;
+  const target = origin ?? fallback;
+  if (!target) return null;
 
   const bytes = await readFile(filePath);
 
   await writePoolPhoto({
     schoolId: input.schoolId,
-    key: origin.poolKey,
-    contentHash: origin.contentHash,
-    ext: origin.ext,
+    key: target.poolKey,
+    contentHash: target.contentHash,
+    ext: target.ext,
     bytes,
-    originalName: `returned-${origin.contentHash.slice(0, 8)}.${origin.ext}`,
+    originalName: `returned-${target.contentHash.slice(0, 8)}.${target.ext}`,
     uploadedBy: input.uploadedBy,
   });
 
-  // Clear the pupil reference before dropping the file: a pupil pointing at a missing file is worse
-  // than a file nobody points at.
-  await input.studentRepo.updateStudentPhoto(input.studentId, "");
+  /**
+   * Clear the pupil reference before dropping the file — a pupil pointing at a missing file is worse
+   * than a file nobody points at.
+   *
+   * Skipped during a replacement: the pupil has already been pointed at the new photo, and clearing
+   * here would delete the claim that was just made.
+   */
+  if (input.clearStudentPhoto !== false) {
+    await input.studentRepo.updateStudentPhoto(input.studentId, "");
+  }
   await discardClaimedPhoto(input.photoUrl);
 
-  return { poolKey: origin.poolKey };
+  return { poolKey: target.poolKey };
 }

@@ -76,26 +76,24 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     return json({ ok: false, error: "That pupil has no photo" }, { status: 400 });
   }
 
-  const origin = await readClaimOrigin(current);
-  if (!origin) {
-    return json(
-      {
-        ok: false,
-        error:
-          "Where this photo came from was not recorded, so it cannot be put back automatically.",
-      },
-      { status: 409 }
-    );
-  }
-
   const filePath = claimedPhotoPath(current);
   if (!filePath || !(await claimedPhotoExists(current))) {
     return json({ ok: false, error: "The claimed file is no longer on disk" }, { status: 404 });
   }
 
+  /**
+   * An unrecorded origin goes to `unplaced`, not to an error.
+   *
+   * A photo claimed before origins were tracked still has to go somewhere, and the sorting queue is
+   * the only honest destination — an admin sees it there and files it by eye. Refusing left it
+   * stranded in `uploads/students/` with nothing referencing it.
+   */
+  const origin = await readClaimOrigin(current);
+  const effectivePool = origin?.poolKey ?? UNPLACED_POOL;
+
   /** A class destination must still exist; `unplaced` always does. */
-  const destinationIsClass = origin.poolKey !== UNPLACED_POOL;
-  if (destinationIsClass && parsePoolKey(origin.poolKey) === null) {
+  const destinationIsClass = effectivePool !== UNPLACED_POOL;
+  if (destinationIsClass && parsePoolKey(effectivePool) === null) {
     return json({ ok: false, error: "The recorded pool is not valid" }, { status: 409 });
   }
   if (destinationIsClass && !photoPermissions(locals.user).canFile) {
@@ -121,7 +119,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
   }
 
   console.log(
-    `[photos:release] user=${locals.user.id} student=${studentId} -> ${origin.poolKey}`
+    `[photos:release] user=${locals.user.id} student=${studentId} -> ${effectivePool}`
   );
 
   return json(

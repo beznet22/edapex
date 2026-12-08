@@ -73,7 +73,7 @@ function mapError(error: unknown): ActionResult {
 export async function createStaffAction(
   user: AuthUser | null | undefined,
   form: FormData
-): Promise<ActionResult & { password?: string }> {
+): Promise<ActionResult & { password?: string; usedDefaultPassword?: boolean }> {
   const context = await requireManager(user);
   if (!context) return { ok: false, status: 403, error: "Not permitted" };
 
@@ -96,8 +96,13 @@ export async function createStaffAction(
       ...input.value,
       mobile: input.value.mobile ?? "",
       schoolId: context.schoolId,
+      useDefaultPassword: form.get("useDefaultPassword") === "on",
     });
-    return { ok: true, password: created.password };
+    return {
+      ok: true,
+      password: created.password,
+      usedDefaultPassword: created.usedDefaultPassword,
+    };
   } catch (error) {
     return mapError(error);
   }
