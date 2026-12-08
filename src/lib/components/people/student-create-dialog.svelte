@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import * as Dialog from "$lib/components/ui/dialog";
   import { Button } from "$lib/components/ui/button";
   import { Input } from "$lib/components/ui/input";
@@ -187,61 +188,81 @@
     }
   }
 
+  /**
+   * Reset whenever the dialog opens — **tracked on `open` and `prefill` only.**
+   *
+   * The body writes `parentCandidates` and then reads it a few lines later to decide the
+   * preselection. In Svelte 5 a read inside an effect is a dependency, so the effect subscribed to
+   * a value it also assigned: every run allocated a fresh `[]`, which re-triggered the effect, which
+   * allocated another. That is an unbounded loop, and it froze the browser the moment Admit opened
+   * this dialog from the admission page.
+   *
+   * `untrack` keeps the initialisation out of the dependency graph, so the reset happens exactly
+   * once per open.
+   */
   $effect(() => {
-    if (!open) return;
+    const isOpen = open;
+    const seed = prefill;
+    if (!isOpen) return;
 
-    form = { ...EMPTY };
-    created = null;
-    error = null;
-    step = "paste";
-    readError = null;
-    preview = null;
-    clash = null;
-    confirmedDistinct = false;
-    siblingAdmissionNo = "";
-    parentCandidates = [];
-    parentChoice = "";
-    lookedUpEmail = "";
-    void loadOptions();
+    untrack(() => {
+      form = { ...EMPTY };
+      created = null;
+      error = null;
+      step = "paste";
+      readError = null;
+      preview = null;
+      clash = null;
+      confirmedDistinct = false;
+      siblingAdmissionNo = "";
+      parentCandidates = [];
+      parentChoice = "";
+      lookedUpEmail = "";
+      void loadOptions();
 
     /**
      * Coming from the admission page, the row already holds everything the paste step would
      * extract — so it opens straight on the confirm step with the fields filled. The clerk still
      * reviews and can edit every value; nothing is written until they press the button.
      */
-    if (prefill) {
-      form = {
-        ...EMPTY,
-        firstName: prefill.firstName,
-        lastName: prefill.lastName,
-        dateOfBirth: prefill.dateOfBirth ?? "",
-        genderId: prefill.genderId === null ? "" : String(prefill.genderId),
-        categoryId: prefill.categoryId === null ? "" : String(prefill.categoryId),
-        classValue: prefill.classValue ?? "",
-        guardianRelation: prefill.guardianRelation,
-        guardiansName: prefill.guardianName,
-        guardiansEmail: prefill.guardianEmail,
-        guardiansMobile: prefill.guardianPhone,
-        admissionNo: "",
-      };
-      siblingAdmissionNo =
-        prefill.siblingAdmissionNo === null ? "" : String(prefill.siblingAdmissionNo);
-      clash = prefill.existingPupil
-        ? { fullName: `${prefill.lastName} ${prefill.firstName}`.toUpperCase(), admissionNo: null }
-        : null;
-      step = "confirm";
+      if (seed) {
+        form = {
+          ...EMPTY,
+          firstName: seed.firstName,
+          lastName: seed.lastName,
+          dateOfBirth: seed.dateOfBirth ?? "",
+          genderId: seed.genderId === null ? "" : String(seed.genderId),
+          categoryId: seed.categoryId === null ? "" : String(seed.categoryId),
+          classValue: seed.classValue ?? "",
+          guardianRelation: seed.guardianRelation,
+          guardiansName: seed.guardianName,
+          guardiansEmail: seed.guardianEmail,
+          guardiansMobile: seed.guardianPhone,
+          admissionNo: "",
+        };
+        siblingAdmissionNo =
+          seed.siblingAdmissionNo === null ? "" : String(seed.siblingAdmissionNo);
+        clash = seed.existingPupil
+          ? { fullName: `${seed.lastName} ${seed.firstName}`.toUpperCase(), admissionNo: null }
+          : null;
+        step = "confirm";
 
-      /**
-       * The register row already carries the candidates, so the picker is populated without a
-       * round trip. The clerk should not have to retype the email they just imported to discover
-       * that three families share it.
-       */
-      parentCandidates = prefill.parentCandidates;
-      lookedUpEmail = prefill.guardianEmail;
-      if (parentCandidates.length === 1) parentChoice = String(parentCandidates[0].parentId);
-      else if (parentCandidates.length === 0) parentChoice = "new";
-      else parentChoice = "";
-    }
+        /**
+         * The register row already carries the candidates, so the picker is populated without a
+         * round trip. The clerk should not have to retype the email they just imported to
+         * discover that three families share it.
+         */
+        parentCandidates = seed.parentCandidates;
+        lookedUpEmail = seed.guardianEmail;
+        if (seed.parentCandidates.length === 1) {
+          parentChoice = String(seed.parentCandidates[0].parentId);
+        } else if (seed.parentCandidates.length === 0) {
+          parentChoice = "new";
+        } else {
+          parentChoice = "";
+        }
+      }
+    });
   });
 
   /**
