@@ -5,6 +5,7 @@ import {
   claimStudentAction,
   createStaffAction,
   deactivateStaffAction,
+  resetStaffPasswordAction,
   setStaffAdminAction,
   transferStudentAction,
   demoteStudentAction,
@@ -97,6 +98,11 @@ export const actions: Actions = {
     const result = await deactivateStaffAction(locals.user, await request.formData());
     if (!result.ok) return actionFailure(result);
     return { success: true };
+  },
+  resetStaffPassword: async ({ request, locals }) => {
+    const result = await resetStaffPasswordAction(locals.user, await request.formData());
+    if (!result.ok) return actionFailure(result);
+    return { success: true, password: result.password };
   },
   createStudent: async ({ request, locals }) => {
     const result = await createStudentAction(locals.user, await request.formData());

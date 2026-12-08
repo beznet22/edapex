@@ -30,6 +30,7 @@
     onphoto,
     onmanage,
     onadmin,
+    onresetpassword,
     isAdmin = false,
     isSelf = false,
   }: {
@@ -41,6 +42,8 @@
     uploading?: boolean;
     onsave: (form: FormData) => void;
     onremove: (form: FormData) => void;
+    /** Reset the login to the shared default. Admin-only; omitted for anyone else. */
+    onresetpassword?: () => void;
     onphoto: (file: File) => void;
     onmanage?: () => void;
     /** Toggle administrator rights. Admin-only; the parent decides whether to pass this. */
@@ -188,6 +191,19 @@
               {#if onadmin && confirmingAdmin}
                 <DropdownMenu.Item onclick={() => { confirmingAdmin = false; onadmin?.(); }}>
                   Confirm remove admin
+                </DropdownMenu.Item>
+              {/if}
+              {#if onresetpassword}
+                <DropdownMenu.Separator />
+                <!--
+                  The recovery path for "this email already exists but they cannot sign in". Small
+                  and out of the way: it is a repair, not part of editing a person.
+                -->
+                <DropdownMenu.Item
+                  disabled={pending || !staff?.userId}
+                  onclick={onresetpassword}
+                >
+                  Reset password
                 </DropdownMenu.Item>
               {/if}
               {#if staff && staff.active}

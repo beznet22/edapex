@@ -230,9 +230,20 @@
   width="2xl"
 >
   {#if error}
-    <p class="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-      {error}
-    </p>
+    <div class="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+      <p class="text-pretty">{error}</p>
+      {#if error.includes("already exists")}
+        <!--
+          The dead end an admin actually hits: the account is real, so creation is refused, but the
+          person cannot sign in and there is no way forward from here. The repair needs the staff row,
+          which this dialog does not have, so it points at the one screen that does.
+        -->
+        <p class="mt-1.5 text-pretty text-xs">
+          That account already exists. If they cannot sign in, find them in the staff list and use
+          <span class="font-medium">Reset password</span> from their actions menu.
+        </p>
+      {/if}
+    </div>
   {/if}
 
   {#if step === "paste"}

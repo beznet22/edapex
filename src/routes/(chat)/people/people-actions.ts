@@ -2,7 +2,9 @@ import { and, eq } from "drizzle-orm";
 import { getDatabase } from "$lib/server/db";
 import { smStaffs } from "$lib/server/db/sms-schema";
 import { ParentRepository } from "$lib/server/repository/parent.repo";
-import { StaffRepository } from "$lib/server/repository/staff.repo";
+import { DEFAULT_STAFF_PASSWORD, StaffRepository } from "$lib/server/repository/staff.repo";
+import { AuthRepository } from "$lib/server/repository/auth.repo";
+import { hashPwd } from "$lib/server/helpers/utils";
 import { validateParentContact, validateStaffInput } from "$lib/server/people/people-format";
 import {
   formNumber,
@@ -140,6 +142,46 @@ export async function updateStaffAction(
     return { ok: true };
   } catch (error) {
     return mapError(error);
+  }
+}
+
+/**
+ * Resets a staff member's password to the shared default.
+ *
+ * The case this exists for: an admin tries to add someone, is told the email already exists, and has
+ * no way forward — the account is real but the person cannot sign in. Before this, the only recovery
+ * was editing the database.
+ *
+ * Resetting is a manager action, and it deliberately re-arms the forced-change prompt:
+ * `chosenByUser: false` sets `is_registered = 0`, so the staff member must pick their own password at
+ * next sign-in. Handing out a shared password without that would leave every reset account on the
+ * known default.
+ */
+export async function resetStaffPasswordAction(
+  user: AuthUser | null | undefined,
+  form: FormData
+): Promise<ActionResult & { password?: string }> {
+  const context = await requireManager(user);
+  if (!context) return { ok: false, status: 403, error: "Only an administrator can reset a password" };
+
+  const staffId = formNumber(form, "staffId");
+  if (staffId <= 0) return { ok: false, status: 400, error: "Select a staff member" };
+  if (!(await ownsStaffRow(context.schoolId, staffId))) {
+    return { ok: false, status: 400, error: "That staff member is not in your school" };
+  }
+
+  const staff = await context.provider.getRepo(StaffRepository).getById(staffId);
+  if (!staff?.userId) {
+    return { ok: false, status: 400, error: "That staff member has no login to reset" };
+  }
+
+  try {
+    await context.provider
+      .getRepo(AuthRepository)
+      .updateUserPassword(staff.userId, hashPwd(DEFAULT_STAFF_PASSWORD), { chosenByUser: false });
+    return { ok: true, password: DEFAULT_STAFF_PASSWORD };
+  } catch {
+    return { ok: false, status: 500, error: "Could not reset that password" };
   }
 }
 

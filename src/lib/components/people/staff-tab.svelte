@@ -89,7 +89,11 @@
   }
 
   async function post(
-    action: "?/createStaff" | "?/updateStaff" | "?/deactivateStaff",
+    action:
+    | "?/createStaff"
+    | "?/updateStaff"
+    | "?/deactivateStaff"
+    | "?/resetStaffPassword",
     payload: FormData
   ): Promise<Record<string, unknown> | null> {
     pending = true;
@@ -121,6 +125,23 @@
     detailOpen = false;
     editing = null;
     toast.success("Staff member updated");
+  }
+
+  /**
+   * Resets a staff member's password to the shared default.
+   *
+   * Shown as a small action in the detail dialog because the situation it fixes is always the same:
+   * an account exists, the person cannot sign in, and the admin has no other way forward.
+   */
+  async function handleResetPassword(): Promise<void> {
+    if (!editing) return;
+    const payload = new FormData();
+    payload.set("staffId", String(editing.id));
+    const result = await post("?/resetStaffPassword", payload);
+    if (!result) return;
+    toast.success(
+      `Password reset to ${stringField(result, "password") ?? "123456"}. They must change it at next sign-in.`
+    );
   }
 
   async function handleRemove(payload: FormData): Promise<void> {
@@ -308,6 +329,7 @@
   {uploading}
   onsave={handleSave}
   onremove={handleRemove}
+  onresetpassword={handleResetPassword}
   onphoto={handlePhoto}
   onmanage={onmanage && editing ? () => onmanage(editing!.id) : undefined}
   onadmin={onadmin && editing ? () => onadmin(editing!.id, !editing!.isAdministrator) : undefined}
