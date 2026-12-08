@@ -7,6 +7,7 @@
   import * as Dialog from "$lib/components/ui/dialog";
   import * as Select from "$lib/components/ui/select";
   import PeopleSelect from "$lib/components/people/people-select.svelte";
+  import { compressImage } from "$lib/compression.utils";
   import DialogShell from "$lib/components/people/dialog-shell.svelte";
   import ImagePlus from "@lucide/svelte/icons/image-plus";
   import FolderUp from "@lucide/svelte/icons/folder-up";
@@ -186,7 +187,19 @@
       const payload = new FormData();
       payload.set("classId", classId);
       payload.set("sectionId", sectionId);
-      for (const file of files) payload.append("files", file);
+
+      /**
+       * Compress here, not on the server.
+       *
+       * `compressImage` uses `OffscreenCanvas` and `createImageBitmap`, which exist in the browser
+       * and nowhere else — calling it server-side threw on every upload. Shrinking here also means
+       * the bytes crossing the network are already small, which is the latency that actually
+       * matters for a folder of photos.
+       */
+      for (const file of files) {
+        const compressed = await compressImage(file).catch(() => null);
+        payload.append("files", compressed?.file ?? file);
+      }
 
       const response = await fetch("/api/photos/upload", { method: "POST", body: payload });
       const body = (await response.json()) as { ok?: boolean; message?: string; error?: string };

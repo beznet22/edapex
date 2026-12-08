@@ -1101,11 +1101,13 @@
 <div class="flex-1 flex flex-col min-h-0 w-full h-full overflow-hidden">
 	<ChatHeader />
 
-	{#if data.needsClass}
+	{#if data.needsClass && categoryFilter !== "photos"}
 		<!--
-			No class means no workspace. The server used to throw here, so an admin with nothing
-			assigned got a 500 and a stack trace; the fix is to keep the shell — including the
-			class selector in the header — and explain what is missing, so they can actually recover.
+			This prompt belongs to the **artifact** workspace, which is rooted at a class directory and
+			genuinely cannot exist without one. The photo gallery does not: pools are keyed by class
+			but a viewer with no class still has pools to look at, and an admin managing photos for the
+			whole school may not be assigned to any class at all. Gating the gallery behind this hid
+			every photo from exactly the people who file them.
 		-->
 		<div class="flex flex-1 min-h-0 items-center justify-center overflow-auto bg-background px-4 py-10">
 			<div class="flex max-w-md flex-col items-center gap-3 text-center">

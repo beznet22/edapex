@@ -4,6 +4,7 @@ import { getDatabase } from "$lib/server/db";
 import { createTenantContext } from "$lib/server/mastra/tenant-context";
 import { ClaimService } from "$lib/server/promotions/claim.service";
 import { ScopedRepositoryProvider } from "$lib/server/mastra/scoped-repository";
+import { ResultsRepository } from "$lib/server/repository/result.repo";
 import {
   listPoolPhotos,
   listPhotoPools,
@@ -39,14 +40,19 @@ export const GET: RequestHandler = async ({ locals, url }) => {
   /**
    * Names for the pools, so the gallery can label them. Resolved from the database rather than the
    * directory name — the path carries ids on purpose, because a rename must not orphan a pool.
+   *
+   * `academicId` is **not** on the tenant context unless a class is selected, which an admin
+   * managing photos across the whole school usually has not done. Without resolving it here the
+   * class list came back empty and there was nothing to upload into.
    */
-  const academicId = tenant.academicId;
+  const provider = new ScopedRepositoryProvider(db, tenant);
+  const academicId =
+    tenant.academicId ?? (await provider.getRepo(ResultsRepository).getActiveAcademicYear())?.id ?? null;
+
   const classNames =
     academicId === null
       ? []
-      : await new ClaimService(
-          new ScopedRepositoryProvider(db, tenant)
-        ).listClassSections({ schoolId, academicId });
+      : await new ClaimService(provider).listClassSections({ schoolId, academicId });
 
   /**
    * `unplaced` is visible to **everyone**.

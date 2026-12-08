@@ -1,7 +1,7 @@
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "@sveltejs/kit";
 import { createHash } from "node:crypto";
-import { compressImage, filenameForMime } from "$lib/compression.utils";
+import { filenameForMime } from "$lib/compression.utils";
 import { getDatabase } from "$lib/server/db";
 import { createTenantContext } from "$lib/server/mastra/tenant-context";
 import { photoPermissions } from "$lib/server/photos/scope";
@@ -107,13 +107,18 @@ export const POST: RequestHandler = async ({ request, locals, cookies }) => {
       continue;
     }
 
-    // Compress first: the hash is of the stored bytes, so a re-upload of the same photo at the same
-    // quality is genuinely the same file.
-    const compressed = await compressImage(file);
-    const stored_file = compressed.file;
-    const bytes = Buffer.from(await stored_file.arrayBuffer());
+    /**
+     * Stored as received.
+     *
+     * The browser compresses before sending — `compressImage` uses `OffscreenCanvas` and
+     * `createImageBitmap`, which do not exist on the server, so calling it here threw on every
+     * upload. Re-compressing server-side would also mean shipping an image pipeline into the
+     * container for no gain: the client already produced a small file, and the hash has to be of the
+     * bytes actually stored for content addressing to mean anything.
+     */
+    const bytes = Buffer.from(await file.arrayBuffer());
     const contentHash = createHash("sha256").update(bytes).digest("hex");
-    const ext = (filenameForMime(file.name, stored_file.type).split(".").pop() ?? "jpg").toLowerCase();
+    const ext = (filenameForMime(file.name, file.type).split(".").pop() ?? "jpg").toLowerCase();
 
     await writePoolPhoto({
       schoolId,

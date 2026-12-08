@@ -62,11 +62,23 @@ export const GET: RequestHandler = async ({ params, locals }) => {
   const mime =
     photo.ext === "png" ? "image/png" : photo.ext === "webp" ? "image/webp" : "image/jpeg";
 
+  /**
+   * Caching.
+   *
+   * The filename is the SHA-256 of the bytes, so a URL can never point at different content — that
+   * is what makes `immutable` safe rather than merely optimistic. `private` because the scope check
+   * above is per-viewer: a shared cache must not hand a teacher's photo to anyone else.
+   *
+   * `stale-while-revalidate` lets the browser paint the cached copy immediately and refresh in the
+   * background, so a gallery of 81 photos does not re-validate in lockstep on every visit.
+   */
   return new Response(new Uint8Array(photo.bytes), {
     headers: {
       "content-type": mime,
-      // Pool files are content-addressed, so the same URL always returns the same bytes.
-      "cache-control": "private, max-age=31536000, immutable",
+      "content-length": String(photo.bytes.length),
+      "cache-control": "private, max-age=31536000, immutable, stale-while-revalidate=86400",
+      // Belt and braces for a content-addressed asset.
+      etag: `"${fileMatch[1]}"`,
     },
   });
 };
