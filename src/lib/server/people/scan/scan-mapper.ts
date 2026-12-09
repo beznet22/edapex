@@ -340,10 +340,9 @@ export interface MapperDbFacts {
  * Composes a `Marksheet` from DB facts plus the extraction.
  *
  * Identity fields are taken from `facts.student` **unconditionally** — never from the paper.
- * `upsertMarksheet` renames the student when `marksheet.student.fullName` differs from the DB
- * (`assessment.service.ts:384`), so letting a model-derived name through would rename a real
- * student from a photographed sheet. `fullName` is the DB name here; the paper's name is only
- * ever surfaced for display, never persisted.
+ * A model-derived name must never reach the database: a photographed sheet is not authority over a
+ * pupil's record. `upsertMarksheet` no longer writes the paper's name either — it logs a mismatch
+ * and keeps the record — so `fullName` is the DB name here and the paper's name is display-only.
  *
  * `category` likewise comes from `MapperDbFacts` only. The paper prints `Category: CRECHE`, which
  * is not in `categoryEnum`; `upsertMarksheet` calls `categoryEnum.parse`, so a paper-derived value

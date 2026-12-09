@@ -384,7 +384,22 @@ export class AssessmentService {
     const marksheetName = marksheet.student.fullName?.trim();
     const dbName = studentRecord.fullName?.trim();
     if (marksheetName && dbName && marksheetName !== dbName) {
-      await this.student().updateStudent({ studentId, fullName: marksheetName });
+      /**
+       * Logged, **not written**.
+       *
+       * This used to copy the name read off the scanned paper over `sm_students.full_name`, and only
+       * that column — never `first_name`/`last_name`. The profile screen composes the former while
+       * the report card prints the latter, so a scan that read "MSENDO" renamed the report while the
+       * pupil stayed "MSENDOO" in their profile, and a later edit silently reverted the paper's
+       * spelling. Two writers, one row, no single truth.
+       *
+       * The profile is now authoritative: it is what the office edits and what every list searches,
+       * so the report prints the same name. A disagreement is still worth seeing, because it usually
+       * means the paper and the register disagree — so it goes to the log instead of the database.
+       */
+      console.warn(
+        `[marksheet] name on paper ("${marksheetName}") differs from the pupil record ("${dbName}") for student ${studentId}; keeping the record`
+      );
     }
 
     return await this.result().db.transaction(async (tx: MySQLDrizzleClient) => {
