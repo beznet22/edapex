@@ -38,6 +38,7 @@ Never apply DDL to production to discover whether the DDL was needed.
 | `2026_12_06_admission_counter.sql` | creates `sm_admission_counters` (one row per school) | admission numbering | yes | no (seeded lazily by the app) |
 | `2026_12_07_promotion_actor.sql` | adds `sm_student_promotions.teacher_id` | claim/transfer audit trail | yes | no |
 | `2026_12_08_upper_basic_section_repair.sql` | repoints class/section pairings onto the section holding their offerings, drops the now-orphaned duplicate sections | the onboarding wizard / timetable / attendance (a mispaired class is invisible) | yes | **yes** |
+| `2026_12_09_student_category_from_class.sql` | sets `student_category_id` from the pupil's class, **active year only** | the marks scanner's mark scheme | yes | **yes** |
 
 `drop-mysql-telegram-artifacts.sql` is a one-off cleanup, not part of the schema history.
 
@@ -64,6 +65,8 @@ Dependencies are few, but they are real:
 2026_12_07   before the Claimed view is deployed — its join reads the column
 2026_12_08   any time; it repairs data, not schema. Run `verify-schema.sql` first — the check
              reports the count it will fix, and running it on a healthy database changes nothing.
+2026_12_09   after the category-sync code fix is deployed, so the repair is not immediately undone
+             by the next promotion. Active year only by request — re-run per year if that changes.
 2026_12_03   last — it inspects class rows the others do not create
 ```
 

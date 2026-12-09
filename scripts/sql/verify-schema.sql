@@ -256,5 +256,40 @@ FROM (
          )
        GROUP BY cs.id
     ) orphan_pairs
+
+  UNION ALL
+  -- The marks scanner reads its mark scheme from the pupil's category, so a category that does not
+  -- match the class applies the wrong columns. Promotion used to leave it stale; see
+  -- 2026_12_09_student_category_from_class.sql. Expect 0.
+  SELECT 3, 'precondition', 'pupils whose category disagrees with their class  [want 0]',
+         CAST(COUNT(*) AS CHAR),
+         1,
+         'g-category drift'
+    FROM (
+      SELECT sr.id
+        FROM student_records sr
+        JOIN sm_students s ON s.id = sr.student_id
+        JOIN sm_classes cl ON cl.id = sr.class_id
+        LEFT JOIN sm_student_categories cat ON cat.id = s.student_category_id
+       WHERE sr.academic_id = (SELECT id FROM sm_academic_years WHERE active_status = 1 LIMIT 1)
+         AND sr.active_status = 1
+         AND CASE
+               WHEN REPLACE(UPPER(TRIM(cl.class_name)),'  ',' ') IN (
+                 'DAYCARE','CRECHE','NURSERY 1','NURSERY 2','GRADE K',
+                 'LOWER BASIC 1','LOWER BASIC 2','LOWER BASIC 3',
+                 'MIDDLE BASIC 4','MIDDLE BASIC 5','MIDDLE BASIC 6','UPPER BASIC 7'
+               ) THEN 1 ELSE NULL
+             END IS NOT NULL
+         AND (cat.category_name IS NULL OR cat.category_name <> CASE
+               WHEN REPLACE(UPPER(TRIM(cl.class_name)),'  ',' ') = 'DAYCARE' THEN 'DAYCARE'
+               WHEN REPLACE(UPPER(TRIM(cl.class_name)),'  ',' ') = 'CRECHE' THEN 'NURSERY'
+               WHEN REPLACE(UPPER(TRIM(cl.class_name)),'  ',' ') IN ('NURSERY 1','NURSERY 2') THEN 'NURSERY'
+               WHEN REPLACE(UPPER(TRIM(cl.class_name)),'  ',' ') = 'GRADE K' THEN 'GRADEK'
+               WHEN REPLACE(UPPER(TRIM(cl.class_name)),'  ',' ') IN ('LOWER BASIC 1','LOWER BASIC 2','LOWER BASIC 3') THEN 'LOWERBASIC'
+               WHEN REPLACE(UPPER(TRIM(cl.class_name)),'  ',' ') IN ('MIDDLE BASIC 4','MIDDLE BASIC 5','MIDDLE BASIC 6') THEN 'MIDDLEBASIC'
+               WHEN REPLACE(UPPER(TRIM(cl.class_name)),'  ',' ') = 'UPPER BASIC 7' THEN 'UPPERBASIC'
+               ELSE NULL
+             END)
+    ) cat_drift
 ) AS checks
 ORDER BY section_order, ok_order, tiebreak;
