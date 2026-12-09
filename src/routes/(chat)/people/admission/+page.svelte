@@ -474,8 +474,9 @@
 <StudentCreateDialog
   bind:open={dialogOpen}
   {prefill}
-  oncreated={() => {
+  oncreated={(summary) => {
     prefill = null;
+    toast.success(summary?.fullName ? `${summary.fullName} admitted` : "Student admitted");
     void invalidateAll();
   }}
 />

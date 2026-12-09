@@ -141,9 +141,13 @@
   usable. Mounted here because this layout wraps every authenticated screen, so there is no route a
   person can reach without passing it. The dialog blocks its own dismissal while `required`.
 
-  `isRegistered === 0` has always meant "has not finished setting up"; nothing gated on it before,
-  which is what makes it the right flag rather than a new column.
+  **Scoped to staff deliberately.** `is_registered = 0` is a legacy value that predates this feature:
+  it is also set on hundreds of parent and student logins, and this layout has no role gate, so
+  gating on the flag alone would have blocked 486 parents and 859 students behind an unclosable
+  modal. The rule this expresses is narrow — "an admin created or reset *this staff member's*
+  password" — so `staffId` is part of the condition. `is_admin`/role checks would be the wrong
+  instrument: a manager can be forced to change a password exactly like a teacher.
 -->
-{#if data.user?.isRegistered === 0}
+{#if data.user?.isRegistered === 0 && data.user?.staffId}
   <ChangePasswordDialog bind:open={mustChangePassword} required />
 {/if}

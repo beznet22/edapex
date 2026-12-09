@@ -667,5 +667,17 @@
 
 <StudentCreateDialog
   bind:open={newStudentOpen}
-  oncreated={() => void invalidateAll()}
+  oncreated={(summary) => {
+    /**
+     * Confirm the write. The dialog keeps its own success panel with the generated passwords, but a
+     * toast is what tells someone who has already navigated away that it landed — and it matches how
+     * every other write on this page reports.
+     */
+    toast.success(
+      summary?.fullName
+        ? `${summary.fullName} admitted`
+        : "Student admitted"
+    );
+    void invalidateAll();
+  }}
 />

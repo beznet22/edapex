@@ -9,6 +9,7 @@
  * benefit. Keep it as-is. — Slice 13c.
  */
 import { command, form, getRequestEvent, query } from "$app/server";
+import { invalid } from "@sveltejs/kit";
 import { authUserSchema, signupSchema } from "$lib/schema/auth";
 import { auth } from "$lib/server/service/auth.service";
 import { authRepo } from "$lib/server/repository";
@@ -16,12 +17,44 @@ import { hashPwd } from "$lib/server/helpers/utils";
 import { redirect } from "@sveltejs/kit";
 
 export const signup = form(signupSchema, async (user) => {
-  await auth.signup(user);
+  try {
+    await auth.signup(user);
+  } catch (cause) {
+    /**
+     * Same reason as `login`: a rejected signup is expected input ("that email is taken", "that
+     * password is too weak"), and throwing turns it into an HTTP 500 that renders "Internal Error".
+     * The service's messages are written for a person, so they are shown as-is — unlike sign-in,
+     * there is nothing to enumerate here that the form does not already disclose.
+     */
+    const message = cause instanceof Error ? cause.message : "Could not create the account";
+    console.error("[auth] sign-up failed:", message);
+    invalid(message);
+  }
   redirect(307, `/`);
 });
 
 export const login = form(authUserSchema, async ({ email, password }) => {
-  await auth.login({ identifier: email, password });
+  try {
+    await auth.login({ identifier: email, password });
+  } catch (cause) {
+    /**
+     * A thrown error in a form handler becomes an **HTTP 500**, and the person sees "Internal
+     * Error" — which told them nothing and made a wrong password look like a broken app.
+     *
+     * A failed sign-in is expected input, not a server fault, so it is reported as a validation
+     * issue and renders in the form.
+     *
+     * The specific reason goes to the server log for support; the message on screen stays
+     * deliberately generic. Distinguishing "no such account" from "wrong password" would let anyone
+     * enumerate which staff emails exist, and the login service already standardises on one error
+     * for exactly that reason.
+     */
+    console.error(
+      `[auth] sign-in failed for ${email}:`,
+      cause instanceof Error ? cause.message : String(cause)
+    );
+    invalid("That email and password don't match an account. Check both and try again.");
+  }
   redirect(303, "/");
 });
 

@@ -221,6 +221,30 @@
   }
 </script>
 
+{#if tempPassword}
+  <!--
+    Above the table, not below the pager. It used to render after `<PeoplePager>`, which on a full
+    page put it off-screen — the admin closed the dialog, saw nothing, and had no way to learn the
+    password that is shown exactly once.
+  -->
+  <div
+    role="status"
+    class="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-primary/40 bg-primary/10 p-3 text-sm text-foreground"
+  >
+    <span class="font-medium">Staff member created.</span>
+    <span>Temporary password (shown once):</span>
+    <span class="font-mono font-semibold">{tempPassword}</span>
+    <Button
+      variant="link"
+      size="sm"
+      class="ml-auto h-7 px-2"
+      onclick={() => (tempPassword = null)}
+    >
+      Dismiss
+    </Button>
+  </div>
+{/if}
+
 <PeopleTable columns={columns} rows={rows} {sort} {dir} onsort={handleSort}>
   {#snippet row(entry: StaffDirectoryRow)}
     <td class="px-3 py-3">
@@ -319,20 +343,6 @@
 </PeopleTable>
 
 <PeoplePager page={page} pageSize={pageSize} total={total} onpage={onpage} onpagesize={onpagesize} />
-
-{#if tempPassword}
-  <div class="rounded-lg border border-border bg-muted/40 p-3 text-sm text-foreground">
-    Temporary password (shown once): <span class="font-mono font-semibold">{tempPassword}</span>
-    <Button
-      variant="link"
-      size="sm"
-      class="ml-2"
-      onclick={() => (tempPassword = null)}
-    >
-      Dismiss
-    </Button>
-  </div>
-{/if}
 
 <StaffCreateDialog
   bind:open={createOpen}

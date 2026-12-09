@@ -80,7 +80,8 @@
     prefill = null,
   }: {
     open?: boolean;
-    oncreated?: () => void;
+    /** Called after a successful write, with enough detail for the host page to name the pupil. */
+    oncreated?: (summary: { fullName: string; studentId: number | null }) => void;
     prefill?: StudentPrefill | null;
   } = $props();
 
@@ -451,7 +452,10 @@
             ? reply.data.parentPassword
             : null,
       };
-      oncreated?.();
+      oncreated?.({
+        fullName: `${form.firstName} ${form.lastName}`.trim(),
+        studentId: created.studentId,
+      });
     } finally {
       pending = false;
     }
