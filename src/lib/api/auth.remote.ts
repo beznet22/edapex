@@ -34,8 +34,17 @@ export const signup = form(signupSchema, async (user) => {
 });
 
 export const login = form(authUserSchema, async ({ email, password }) => {
+  /**
+   * Staff land on `/people`, everyone else on `/`.
+   *
+   * The decision is made server-side, in `auth.login`, from the row it already loaded — so this is a
+   * single redirect rather than the old "render `/`, discover the caller is not a teacher, redirect
+   * again" round trip.
+   */
+  let landing = "/";
   try {
-    await auth.login({ identifier: email, password });
+    const result = await auth.login({ identifier: email, password });
+    landing = result.landing;
   } catch (cause) {
     /**
      * A thrown error in a form handler becomes an **HTTP 500**, and the person sees "Internal
@@ -55,7 +64,7 @@ export const login = form(authUserSchema, async ({ email, password }) => {
     );
     invalid("That email and password don't match an account. Check both and try again.");
   }
-  redirect(303, "/");
+  redirect(303, landing);
 });
 
 export const signout = command(async () => {

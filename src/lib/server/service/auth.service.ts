@@ -8,6 +8,7 @@ import { error } from "@sveltejs/kit";
 import { getRequestEvent } from "$app/server";
 import { dev } from "$app/environment";
 import { DESIGNATIONS } from "$lib/types/sms-types";
+import { canAccessPeople } from "$lib/server/people/people-access";
 
 /**
  * `authRepo` is intentionally a module-level singleton — the only one
@@ -220,6 +221,30 @@ class AuthService {
       path: "/",
     });
 
+    /**
+     * Where this person should land after signing in.
+     *
+     * `/people` is the working surface now, so staff and administrators go straight there instead of
+     * rendering the chat page and being redirected from it — the old path cost a second round trip
+     * and a full page render that was thrown away.
+     *
+     * **Gate on `canAccessPeople`, not on "is this a teacher".** `/people` throws 403 for anyone
+     * without a staff record, so an unconditional redirect would replace a working chat landing with
+     * an error page for every parent and student account. Using the same predicate the page itself
+     * enforces means the redirect cannot disagree with it.
+     *
+     * One indexed lookup on `sm_staffs.user_id`; login happens once per session, so the cost is
+     * irrelevant against the request it saves.
+     */
+    const staffRow = await authRepo.findStaff(user.id);
+    const landing = canAccessPeople({
+      staffId: staffRow?.id ?? null,
+      isAdministrator: user.isAdministrator === "yes",
+      roleId: user.roleId ?? null,
+    })
+      ? "/people"
+      : "/";
+
     return {
       user: {
         id: user.id,
@@ -227,6 +252,7 @@ class AuthService {
         username: user.username,
         fullName: user.fullName,
       },
+      landing,
       sessionId: jti,
       fresh: true,
       platform: isPWA ? "pwa" : "browser",
