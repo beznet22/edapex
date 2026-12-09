@@ -1,3 +1,4 @@
+import { isAdminOrIt } from "$lib/server/people/people-access";
 import type { TenantContext } from "../mastra/tenant-context";
 import { ResultsRepository } from "../repository/result.repo";
 import type { MySQLDrizzleClient } from "../repository/base.repo";
@@ -22,14 +23,18 @@ export type PhotoScope =
   | { kind: "all" }
   | { kind: "classes"; classes: { classId: number; sectionId: number }[] };
 
-const isManager = (user: {
-  isAdministrator?: boolean | null;
-  designation?: string | null;
-}): boolean =>
-  user.isAdministrator === true ||
-  user.designation === "admin" ||
-  user.designation === "it" ||
-  user.designation === "it_support";
+/**
+ * Admin-or-IT, using the **same** rule the rest of the app uses.
+ *
+ * This used to be a local copy that checked only `isAdministrator` and `designation`, and ignored
+ * `role_id`. That is a narrower rule than `isAdminOrIt`, so a genuine administrator whose account is
+ * admin *by role* — `role_id = 5` with the flag unset and a designation of `coordinator` — was
+ * refused with "Only an administrator can add photos" while every other screen treated them as one.
+ *
+ * Reusing `isAdminOrIt` is the point: two definitions of "admin" in one application drift, and the
+ * one that drifted here blocked real users.
+ */
+const isManager = isAdminOrIt;
 
 /**
  * What this viewer may do, independent of which rows they may see.
@@ -43,8 +48,13 @@ const isManager = (user: {
  * everyone, where a claim only decides who a photo belongs to.
  */
 export function photoPermissions(user: {
-  isAdministrator?: boolean | null;
+  /** Matches `PeopleUser`: the flag is a boolean, never null. */
+  isAdministrator?: boolean;
   designation?: string | null;
+  /** `users.role_id` — part of the admin rule, and the reason this bug existed. */
+  roleId?: number | null;
+  roleName?: string | null;
+  staffId?: number | null;
 }): {
   canUpload: boolean;
   canClearPool: boolean;
@@ -74,8 +84,10 @@ export function photoPermissions(user: {
 export async function resolvePhotoClasses(input: {
   db: MySQLDrizzleClient;
   user: {
-    isAdministrator?: boolean | null;
+    isAdministrator?: boolean;
     designation?: string | null;
+    roleId?: number | null;
+    roleName?: string | null;
     staffId?: number | null;
   };
   tenant: TenantContext;
