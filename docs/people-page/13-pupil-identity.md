@@ -28,7 +28,7 @@ Names were written by three paths, and two of them touched only some of the colu
 | Writer | Wrote | Kept in sync |
 |---|---|---|
 | Year bootstrap / import | all three, independently | **no** — the origin of most damage |
-| `putStudent` (profile edit) | parts **and** a derived `full_name` | yes |
+| `updateStudent` (profile edit) | parts **and** a derived `full_name` | yes |
 | `upsertMarksheet` (scan commit) | `full_name` only, from the paper | **no** |
 
 The marksheet writer was the worst of them. It read the name off the scanned sheet and wrote it over
