@@ -21,8 +21,14 @@ RUN pnpm install --frozen-lockfile
 # Copy source code excluding unnecessary files (using .dockerignore)
 COPY . .
 
-# Build the SvelteKit application
-RUN pnpm run build
+# Build the SvelteKit application.
+#
+# `--max-old-space-size` is set explicitly because the default heap (~2 GB) is not enough for this
+# build and Node aborts with "Ineffective mark-compacts near heap limit" partway through — exit 134,
+# with no compile error to read. It failed intermittently for the same commit while succeeding on
+# another runner, which read as flakiness rather than a ceiling. Naming the limit makes the build
+# deterministic instead of dependent on how much memory the runner happens to have free.
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm run build
 
 # Production stage - Use Ubuntu Noble for GLIBC 2.39 (required by bin/html2pdf)
 FROM ubuntu:noble AS production
