@@ -967,6 +967,35 @@ export class StudentRepository extends BaseRepository {
 
   async updateStudent(student: Partial<StudentDetails> & { studentId: number }) {
     const updateData: Record<string, any> = {};
+
+    /**
+     * `full_name` is a stored copy of `first_name || last_name`, and three screens read it while the
+     * edit form writes the parts: the Students list displays and searches it, and the report card
+     * prints it. Saving a rename updated the parts and left `full_name` behind, so a pupil was
+     * "MSENDOO SHAKPANDE" in their profile and "MSENDO SHAKPANDE" on their result.
+     *
+     * Derived only when the caller did **not** send `full_name`, so the marksheet path — which passes
+     * a name read off the scanned paper — still wins.
+     */
+    if (
+      student.fullName === undefined &&
+      (student.firstName !== undefined || student.lastName !== undefined)
+    ) {
+      let first = student.firstName;
+      let last = student.lastName;
+      if (first === undefined || last === undefined) {
+        const [current] = await this.db
+          .select({ firstName: smStudents.firstName, lastName: smStudents.lastName })
+          .from(smStudents)
+          .where(eq(smStudents.id, student.studentId))
+          .limit(1);
+        first ??= current?.firstName ?? "";
+        last ??= current?.lastName ?? "";
+      }
+      const derived = `${first ?? ""} ${last ?? ""}`.trim();
+      if (derived !== "") updateData.fullName = derived;
+    }
+
     if (student.fullName !== undefined) updateData.fullName = student.fullName;
     if (student.firstName !== undefined) updateData.firstName = student.firstName;
     if (student.lastName !== undefined) updateData.lastName = student.lastName;
