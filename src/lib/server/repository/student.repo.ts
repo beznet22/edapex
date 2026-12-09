@@ -1,6 +1,7 @@
 // /src/lib/server/repository/student.repo.ts
 
 import { and, count, eq, isNotNull, ne, sql, like, or, desc, asc, inArray, type InferInsertModel } from "drizzle-orm";
+import { categoryForClass } from "$lib/server/people/class-ladder";
 import { type MySQLDrizzleClient } from "./base.repo";
 import {
   classAttendances,
@@ -1171,6 +1172,9 @@ export class StudentRepository extends BaseRepository {
           })
           .where(eq(smStudents.id, studentId));
 
+        // The pupil is back in the previous class, so the category follows them there.
+        await this.syncCategoryToClass(tx, studentId, previousClassId);
+
         await tx
           .delete(smStudentPromotions)
           .where(eq(smStudentPromotions.id, promotionId));
@@ -1271,6 +1275,10 @@ export class StudentRepository extends BaseRepository {
           .update(smStudents)
           .set({ classId, sectionId, rollNo })
           .where(eq(smStudents.id, studentId));
+
+        // Same rule as promotion: the category follows the class, or the scanner keeps applying the
+        // previous class's mark scheme to this pupil's papers.
+        await this.syncCategoryToClass(tx, studentId, classId);
 
         // A promotion row of its own, so the move is visible in history and names the actor. Both
         // class ids are in the same year — this is a correction, not a promotion.
@@ -1720,6 +1728,45 @@ export class StudentRepository extends BaseRepository {
    * year, which is wrong during a rollover: by the time the pipeline runs, the active year may
    * already be the target.
    */
+  /**
+   * Rewrite a pupil's category from the class they are now in.
+   *
+   * `student_category_id` is what the marks scanner reads its mark scheme from, so a pupil whose
+   * category did not follow them to a new class loses columns: a GRADE K pupil left on `NURSERY` has
+   * `CA1`/`CA2`/`REPORT` stripped, because those exist only in the GRADEK scheme.
+   *
+   * Best-effort by design. A class name that is not on the ladder (`GRADE 1`..`GRADE 6`,
+   * `KINDERGARTEN`, `PREPARATORY` from the legacy year) or a category row that does not exist leaves
+   * the stored value alone — a wrong guess here is worse than a stale value, because it silently
+   * changes which columns a paper is allowed to have.
+   */
+  private async syncCategoryToClass(
+    tx: MySQLDrizzleClient,
+    studentId: number,
+    classId: number
+  ): Promise<void> {
+    const [cls] = await tx
+      .select({ className: smClasses.className })
+      .from(smClasses)
+      .where(eq(smClasses.id, classId))
+      .limit(1);
+
+    const wanted = categoryForClass(cls?.className);
+    if (!wanted) return;
+
+    const [category] = await tx
+      .select({ id: smStudentCategories.id })
+      .from(smStudentCategories)
+      .where(eq(smStudentCategories.categoryName, wanted))
+      .limit(1);
+    if (!category) return;
+
+    await tx
+      .update(smStudents)
+      .set({ studentCategoryId: category.id })
+      .where(eq(smStudents.id, studentId));
+  }
+
   async promoteStudent(params: {
     studentId: number;
     classId: number;
@@ -1836,6 +1883,11 @@ export class StudentRepository extends BaseRepository {
             rollNo: finalRollNo,
           })
           .where(eq(smStudents.id, studentId));
+
+        // 6b. The category follows the class. Without this a promoted pupil keeps the previous
+        //     year's category indefinitely and the scanner applies the wrong mark scheme — see
+        //     `syncCategoryToClass`.
+        await this.syncCategoryToClass(tx, studentId, classId);
 
         // 7. Auto-Assign Fees (assignDirectFees)
         const classMasters = await tx

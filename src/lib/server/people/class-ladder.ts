@@ -195,3 +195,47 @@ export function nextTermTitle(title: string | null | undefined): string | null {
 
   return `${head}/${year + 1}`;
 }
+
+/**
+ * The student category each class implies.
+ *
+ * `sm_students.student_category_id` is a stored copy of this fact, and the marks scanner reads the
+ * mark scheme from it (`TITLES_BY_CATEGORY[category]`). When the two disagree, the wrong scheme is
+ * applied: a GRADE K pupil left on `NURSERY` has `CA1`/`CA2`/`REPORT` stripped off their paper,
+ * because those columns exist only in the GRADEK scheme.
+ *
+ * They drifted because nothing set the category when a pupil changed class. `promoteStudent` moved
+ * class and section and left the category untouched, so every promoted pupil kept last year's value
+ * forever — the active 2026/2027 roster on production had 45 such pupils, all exactly one rung
+ * behind. `promoteStudent`, `demoteStudent` and `transferEnrollment` now call `categoryForClass`.
+ *
+ * `CRECHE` is `NURSERY` deliberately: the two classes share one mark scheme and one subject list, and
+ * the printed log book gives them the same category.
+ *
+ * No entry means "not a class we recognise" (`GRADE 1`..`GRADE 6`, `KINDERGARTEN`, `PREPARATORY` from
+ * the legacy year). Callers must leave the stored category alone rather than guess one.
+ */
+export const CATEGORY_BY_CLASS: Readonly<Record<string, string>> = {
+  DAYCARE: "DAYCARE",
+  CRECHE: "NURSERY",
+  "NURSERY 1": "NURSERY",
+  "NURSERY 2": "NURSERY",
+  "GRADE K": "GRADEK",
+  "LOWER BASIC 1": "LOWERBASIC",
+  "LOWER BASIC 2": "LOWERBASIC",
+  "LOWER BASIC 3": "LOWERBASIC",
+  "MIDDLE BASIC 4": "MIDDLEBASIC",
+  "MIDDLE BASIC 5": "MIDDLEBASIC",
+  "MIDDLE BASIC 6": "MIDDLEBASIC",
+  "UPPER BASIC 7": "UPPERBASIC",
+};
+
+/**
+ * The category for a class name, or `null` when the name is not one we recognise.
+ *
+ * Normalised through `normalizeClassName`, so `MIDDLE  BASIC 4` (double space, as the live data has
+ * it) resolves the same as `MIDDLE BASIC 4`.
+ */
+export function categoryForClass(className: string | null | undefined): string | null {
+  return CATEGORY_BY_CLASS[normalizeClassName(className)] ?? null;
+}
