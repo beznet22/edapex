@@ -36,6 +36,9 @@
     quality = "unknown",
     hint = "",
     errorMessage = "",
+    /** True when the camera specifically failed, so the status slot can offer a retry. */
+    cameraFailed = false,
+    onretrycamera,
     phase = "idle",
     capturing = false,
     countdown = null,
@@ -61,6 +64,8 @@
     hint?: string;
     /** Shown in the single status slot; replaces the parent's separate fixed overlay. */
     errorMessage?: string;
+    cameraFailed?: boolean;
+    onretrycamera?: () => void;
     /** Capture pipeline phase; drives the same pill the hint uses. */
     phase?: "idle" | "preparing" | "uploading" | "extracting" | "offline";
     capturing?: boolean;
@@ -224,11 +229,16 @@
     drew a fixed overlay at bottom-0, so the hint, the error and the shutter button could stack on
     top of each other. One line, reserved height, between the guide and the controls.
   -->
-  <div class="relative flex min-h-8 items-center justify-center px-6 text-center">
+  <div class="relative flex min-h-8 flex-col items-center justify-center gap-1.5 px-6 text-center">
     {#if statusText}
+      <!--
+        Wraps instead of truncating. This carried the camera-permission message, and `truncate` cut it
+        to "Allow camera access, …" — the one sentence that told the teacher what to do was the part
+        that got clipped.
+      -->
       <span
         class={cn(
-          "max-w-full truncate rounded-full px-3 py-1 text-xs font-medium",
+          "max-w-full rounded-full px-3 py-1 text-xs font-medium text-pretty",
           errorMessage
             ? "bg-destructive text-destructive-foreground"
             : "bg-black/70 text-white"
@@ -237,6 +247,20 @@
       >
         {statusText}
       </span>
+    {/if}
+    {#if cameraFailed && onretrycamera}
+      <!--
+        A tap is what iOS needs. Safari refuses `getUserMedia` from a context with no user gesture
+        until permission has been granted *for that origin*, so the automatic attempt on mount fails
+        on a first visit — and with no retry the page was a dead end.
+      -->
+      <button
+        type="button"
+        class="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-black"
+        onclick={onretrycamera}
+      >
+        Try camera again
+      </button>
     {/if}
   </div>
 

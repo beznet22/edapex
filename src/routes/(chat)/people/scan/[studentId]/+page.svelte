@@ -115,23 +115,47 @@
     student ? `${student.fullName} · ADM ${student.admissionNo}` : "No student"
   );
 
+  /**
+   * True when the last `getUserMedia` call was refused, so the viewfinder can offer a retry.
+   *
+   * Kept separate from `errorMessage` because that slot also carries capture and upload failures,
+   * where "Try camera again" would be the wrong advice.
+   */
+  let cameraFailed = $state(false);
+
   async function startCamera(): Promise<void> {
     try {
       const media = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 } },
         audio: false,
       });
+      cameraFailed = false;
       stream = media;
       track = media.getVideoTracks()[0] ?? null;
       torchAvailable = canUseTorch(track);
       // The viewfinder attaches the stream once it owns the element; nothing to do here.
       startQualityLoop();
     } catch (cause) {
+      cameraFailed = true;
       errorMessage =
         cause instanceof Error && cause.name === "NotAllowedError"
-          ? "Camera permission was denied. Allow camera access, or import a photo from the gallery."
-          : "The camera could not be started. Import a photo from the gallery instead.";
+          ? "Camera access is blocked. Tap Try camera again and allow it, or import a photo from the gallery."
+          : "The camera could not be started. Tap Try camera again, or import a photo from the gallery.";
     }
+  }
+
+  /**
+   * Retry from a tap.
+   *
+   * iOS Safari refuses `getUserMedia` without a user gesture until permission has been granted for
+   * *this origin* — so the automatic attempt on mount fails on a first visit, and the page offered no
+   * way back. The tap is the mechanism, not a nicety. It also recovers after someone changes the
+   * browser's site settings without reloading.
+   */
+  async function retryCamera(): Promise<void> {
+    errorMessage = null;
+    cameraFailed = false;
+    await startCamera();
   }
 
   function stopCamera(): void {
@@ -616,6 +640,8 @@
   quality={quality?.verdict ?? "unknown"}
   hint={quality?.message ?? ""}
   errorMessage={errorMessage ?? ""}
+  {cameraFailed}
+  onretrycamera={() => void retryCamera()}
   {phase}
   {studentLine}
   hasPrev={activeIndex > 0}
