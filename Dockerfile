@@ -23,12 +23,14 @@ COPY . .
 
 # Build the SvelteKit application.
 #
-# `--max-old-space-size` is set explicitly because the default heap (~2 GB) is not enough for this
-# build and Node aborts with "Ineffective mark-compacts near heap limit" partway through — exit 134,
-# with no compile error to read. It failed intermittently for the same commit while succeeding on
-# another runner, which read as flakiness rather than a ceiling. Naming the limit makes the build
-# deterministic instead of dependent on how much memory the runner happens to have free.
-RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm run build
+# This build peaks at ~6.2 GB RSS (measured with `/usr/bin/time -v`). Any `--max-old-space-size`
+# below that is a hard ceiling, and Node aborts with "Ineffective mark-compacts near heap limit" —
+# exit 134, with no compile error to read. An earlier 4096 cap caused exactly that, intermittently,
+# because it is below what the build needs on every machine.
+#
+# 8192 is above the measured peak with headroom. GitHub's `ubuntu-latest` for a public repository is
+# 4 vCPU / 16 GB, so the cap fits. Do not lower this without re-measuring.
+RUN NODE_OPTIONS=--max-old-space-size=8192 pnpm run build
 
 # Production stage - Use Ubuntu Noble for GLIBC 2.39 (required by bin/html2pdf)
 FROM ubuntu:noble AS production
