@@ -171,12 +171,27 @@ async function compressImageCore(
   };
 }
 
+/**
+ * Decode a file to a raw bitmap, **without** applying its EXIF orientation.
+ *
+ * `imageOrientation` defaults to `"from-image"`, which makes the browser bake the EXIF rotation into
+ * the bitmap. `compressImageCore` then calls `applyOrientation` with the same EXIF value, so the
+ * rotation was applied twice — a phone portrait came out sideways, and every face in the photo pool
+ * was on its side. Asking for `"none"` gives the raw pixels and leaves exactly one rotation, the one
+ * `applyOrientation` performs.
+ *
+ * The fallback repeats the option rather than calling `createImageBitmap(file)` bare: the bare call
+ * re-introduces the default and the double rotation, which is the bug being fixed.
+ */
 async function decodeImage(file: File): Promise<ImageBitmap> {
   if (typeof createImageBitmap === "function") {
     try {
-      return await createImageBitmap(file, { colorSpaceConversion: "none" });
+      return await createImageBitmap(file, {
+        colorSpaceConversion: "none",
+        imageOrientation: "none",
+      });
     } catch {
-      return await createImageBitmap(file);
+      return await createImageBitmap(file, { imageOrientation: "none" });
     }
   }
   throw new Error("createImageBitmap not available");
