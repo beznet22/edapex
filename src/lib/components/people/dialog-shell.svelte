@@ -49,6 +49,13 @@
   } = $props();
 </script>
 
+<!--
+  `escapeKeydownBehavior` / `interactOutsideBehavior` are set from `dismissible` because bits-ui does
+  not let `onEscapeKeydown` cancel a close: its escape layer invokes the handler only *after*
+  deciding the behaviour is `close`, and ignores `preventDefault`. Verified against
+  `use-escape-layer.svelte.js` — Escape dismissed the forced-password dialog even with the handler
+  attached. `ignore` is the supported refusal, so a dialog that must be answered declares it here.
+-->
 <Dialog.Root bind:open>
   <Dialog.Content
     class="flex max-h-[min(90dvh,44rem)] w-full flex-col gap-0 overflow-hidden p-0 {width === '2xl'
@@ -57,6 +64,8 @@
     {onInteractOutside}
     {onEscapeKeydown}
     showCloseButton={dismissible}
+    escapeKeydownBehavior={dismissible ? "close" : "ignore"}
+    interactOutsideBehavior={dismissible ? "close" : "ignore"}
   >
     <!--
       Padding lives on the three regions, not the content box, so the body scrolls while the header and

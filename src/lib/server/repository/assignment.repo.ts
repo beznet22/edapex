@@ -130,6 +130,8 @@ export class AssignmentRepository extends LegacyAssignmentRepository {
     classId: number;
     className: string;
     created: boolean;
+    /** Section names added by this call — empty when the class already had them all. */
+    added: string[];
     sections: { sectionId: number; sectionName: string }[];
   }> {
     const { schoolId, academicId, actorId } = params;
@@ -173,11 +175,86 @@ export class AssignmentRepository extends LegacyAssignmentRepository {
             )
             .orderBy(schema.smSections.sectionName);
 
+          /**
+           * An existing class gains the sections it is missing.
+           *
+           * This used to return immediately, so asking for `MIDDLE BASIC 5` with three sections
+           * reported "already exists" and changed nothing — leaving an admin with no way to add the
+           * `C` section a class genuinely gained mid-year. Adding sections to an existing class is
+           * the same operation as creating them, so it happens here rather than through a second
+           * control.
+           *
+           * Only missing names are created. A class already holding A, B and C is untouched when the
+           * form asks for two.
+           */
+          const have = new Set(linked.map((row) => row.sectionName.toUpperCase()));
+          const missing = sectionNames.filter((name) => !have.has(name));
+
+          for (const sectionName of missing) {
+            // Sections are per year and shared between classes, so reuse before inserting.
+            const [existingSection] = await tx
+              .select({ id: schema.smSections.id })
+              .from(schema.smSections)
+              .where(
+                and(
+                  eq(schema.smSections.schoolId, schoolId),
+                  eq(schema.smSections.academicId, academicId),
+                  sql`UPPER(${schema.smSections.sectionName}) = ${sectionName}`
+                )
+              )
+              .limit(1);
+
+            const sectionId =
+              existingSection?.id ??
+              (
+                await tx
+                  .insert(schema.smSections)
+                  .values({
+                    sectionName,
+                    activeStatus: 1,
+                    schoolId,
+                    academicId,
+                    createdBy: actorId,
+                    updatedBy: actorId,
+                  })
+                  .$returningId()
+              )[0].id;
+
+            await tx.insert(schema.smClassSections).values({
+              classId: existing.id,
+              sectionId,
+              activeStatus: 1,
+              schoolId,
+              academicId,
+            });
+          }
+
+          const after = missing.length
+            ? await tx
+                .select({
+                  sectionId: schema.smSections.id,
+                  sectionName: schema.smSections.sectionName,
+                })
+                .from(schema.smClassSections)
+                .innerJoin(
+                  schema.smSections,
+                  eq(schema.smSections.id, schema.smClassSections.sectionId)
+                )
+                .where(
+                  and(
+                    eq(schema.smClassSections.classId, existing.id),
+                    eq(schema.smClassSections.academicId, academicId)
+                  )
+                )
+                .orderBy(schema.smSections.sectionName)
+            : linked;
+
           return {
             classId: existing.id,
             className: existing.className,
             created: false,
-            sections: linked.map((row) => ({
+            added: missing,
+            sections: after.map((row) => ({
               sectionId: row.sectionId,
               sectionName: row.sectionName,
             })),
@@ -239,7 +316,13 @@ export class AssignmentRepository extends LegacyAssignmentRepository {
           sections.push({ sectionId, sectionName });
         }
 
-        return { classId: insertedClass.id, className, created: true, sections };
+        return {
+          classId: insertedClass.id,
+          className,
+          created: true,
+          added: sections.map((row) => row.sectionName),
+          sections,
+        };
       });
     }, "createClass");
   }

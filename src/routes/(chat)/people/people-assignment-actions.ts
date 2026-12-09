@@ -37,6 +37,8 @@ export async function createClassAction(
     classId?: number;
     className?: string;
     created?: boolean;
+    /** Sections this call added to an existing class. */
+    added?: string[];
     sections?: { sectionId: number; sectionName: string }[];
   }
 > {
@@ -71,6 +73,7 @@ export async function createClassAction(
       classId: result.classId,
       className: result.className,
       created: result.created,
+      added: result.added,
       sections: result.sections,
     };
   } catch {

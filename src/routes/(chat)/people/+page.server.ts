@@ -165,6 +165,7 @@ export const actions: Actions = {
       classId: result.classId,
       className: result.className,
       created: result.created,
+      added: result.added,
       sections: result.sections,
     };
   },

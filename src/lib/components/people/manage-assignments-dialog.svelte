@@ -231,7 +231,20 @@
       }
       const classId = numberField(reply.data, "classId");
       const created = reply.data.created === true;
-      toast.success(created ? `${payload.className} created` : `${payload.className} already exists`);
+      const added = Array.isArray(reply.data.added)
+        ? (reply.data.added as string[]).join(", ")
+        : "";
+      /**
+       * "Already exists" was the whole message before, even when the call had just added the section
+       * the admin was missing — so the one case this form now fixes looked like a refusal.
+       */
+      toast.success(
+        created
+          ? `${payload.className} created`
+          : added !== ""
+            ? `${payload.className}: added section ${added}`
+            : `${payload.className} already exists with those sections`
+      );
 
       await loadConfig();
       const match = config?.classes.find((option) => option.classId === classId);

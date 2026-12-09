@@ -38,7 +38,14 @@
    * `auth.remote.ts`): it is not a validation problem with the email box or the password box, so
    * pinning it under either field would point the person at the wrong thing.
    */
-  const formIssues = $derived(auth.fields.allIssues?.() ?? []);
+  /**
+   * Root-level issues only — `allIssues()` returns every issue flattened, including the per-field
+   * ones already rendered under their inputs. Filtering on an empty path keeps this banner to the
+   * messages that belong to no single field, so a bad password is not shown twice.
+   */
+  const formIssues = $derived(
+    (auth.fields.allIssues?.() ?? []).filter((issue) => (issue.path?.length ?? 0) === 0)
+  );
 
   /**
    * Mirror the server's reason into the browser console.
