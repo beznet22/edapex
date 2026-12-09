@@ -66,12 +66,6 @@ async function compressImage(file: File, options: CompressionOptions) {
         convertPngThreshold = 2 * 1024 * 1024,
     } = options;
 
-    // 1. Read EXIF orientation for JPEGs
-    let orientation = 1;
-    if (file.type === 'image/jpeg') {
-        orientation = await getOrientation(file);
-    }
-
     // 2. Non-blocking decode with createImageBitmap (when available)
     //    IMPORTANT: decode at ORIGINAL resolution only — no downscale via cib.
     //    colorSpaceConversion: 'none' preserves gamma / 12-bit precision where
@@ -113,9 +107,10 @@ async function compressImage(file: File, options: CompressionOptions) {
         ctx.fillRect(0, 0, outWidth, outHeight);
     }
 
-    // Apply EXIF orientation correction before drawing
+    // No manual rotation: the browser already applied EXIF during decode, and the canvas is sized
+    // from the (already upright) bitmap. Rotating here was applying the same orientation twice, so
+    // phone portraits landed on their side.
     ctx.save();
-    applyOrientation(ctx, orientation, outWidth, outHeight);
 
     // Highest-quality resampling for downscaled images
     ctx.imageSmoothingEnabled = true;
@@ -187,75 +182,4 @@ async function decodeImage(file: File): Promise<ImageBitmap> {
     }
     // Absolute fallback (extremely rare — all modern browsers support cib)
     throw new Error('createImageBitmap is not available in this environment');
-}
-
-// ─── EXIF orientation ───────────────────────────────────────────────────────
-// Reads the orientation tag from the JPEG APP1 (EXIF) segment so we can
-// correct flip / rotation before drawing.
-
-async function getOrientation(file: File): Promise<number> {
-    try {
-        const buffer = await file.slice(0, 65536).arrayBuffer(); // first 64 KB
-        const view = new DataView(buffer);
-
-        if (view.getUint16(0, false) !== 0xFFD8) return 1; // not JPEG
-
-        let offset = 2;
-        while (offset < view.byteLength - 2) {
-            const marker = view.getUint16(offset, false);
-            offset += 2;
-
-            if (marker === 0xFFE1) {
-                // APP1 — EXIF
-                const segLen = view.getUint16(offset, false);
-                if (offset + segLen > view.byteLength) return 1;
-
-                // Check "Exif\0\0" header
-                if (view.getUint32(offset + 2, false) !== 0x45786966) return 1;
-
-                const tiffOffset = offset + 8; // start of TIFF header
-                const littleEndian = view.getUint16(tiffOffset, false) === 0x4949;
-
-                const ifdOffset = view.getUint32(tiffOffset + 4, littleEndian);
-                const ifdStart = tiffOffset + ifdOffset;
-                if (ifdStart + 2 > view.byteLength) return 1;
-
-                const tagCount = view.getUint16(ifdStart, littleEndian);
-                for (let i = 0; i < tagCount; i++) {
-                    const entryOffset = ifdStart + 2 + i * 12;
-                    if (entryOffset + 12 > view.byteLength) return 1;
-                    if (view.getUint16(entryOffset, littleEndian) === 0x0112) {
-                        return view.getUint16(entryOffset + 8, littleEndian);
-                    }
-                }
-                return 1;
-            } else if ((marker & 0xFF00) !== 0xFF00) {
-                break;
-            } else {
-                offset += view.getUint16(offset, false);
-            }
-        }
-    } catch {
-        // If EXIF parsing fails for any reason, assume no rotation
-    }
-    return 1;
-}
-
-// ─── orientation transform ──────────────────────────────────────────────────
-
-function applyOrientation(
-    ctx: OffscreenCanvasRenderingContext2D,
-    orientation: number,
-    w: number,
-    h: number,
-) {
-    switch (orientation) {
-        case 2: ctx.transform(-1, 0, 0, 1, w, 0); break;    // flip H
-        case 3: ctx.transform(-1, 0, 0, -1, w, h); break;    // rotate 180
-        case 4: ctx.transform(1, 0, 0, -1, 0, h); break;     // flip V
-        case 5: ctx.transform(0, 1, 1, 0, 0, 0); break;      // transpose
-        case 6: ctx.transform(0, 1, -1, 0, w, 0); break;     // rotate 90 CW
-        case 7: ctx.transform(0, -1, -1, 0, w, h); break;    // transverse
-        case 8: ctx.transform(0, -1, 1, 0, 0, h); break;     // rotate 90 CCW
-    }
 }

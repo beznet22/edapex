@@ -87,11 +87,6 @@ async function compressImageCore(
     convertPngThreshold = IMAGE_COMPRESSION_DEFAULTS.convertPngThreshold,
   } = options;
 
-  let orientation = 1;
-  if (file.type === "image/jpeg") {
-    orientation = await getOrientation(file);
-  }
-
   const bitmap = await decodeImage(file);
   const srcWidth = bitmap.width;
   const srcHeight = bitmap.height;
@@ -122,8 +117,18 @@ async function compressImageCore(
     ctx.fillRect(0, 0, outWidth, outHeight);
   }
 
+  /**
+   * No manual rotation.
+   *
+   * The bitmap is already upright — the browser applied EXIF during decode. Rotating again here was
+   * the bug: phone portraits came out on their side, because the same orientation was applied twice.
+   *
+   * Removing the call rather than fixing the maths is deliberate. `applyOrientation` assumed the
+   * canvas had already been sized to the *rotated* image; the dimensions above come from the raw
+   * bitmap, so its transforms would clip a rotate-90 photo instead of squaring it up. Letting the
+   * decoder do the rotation gets both the pixels and the dimensions right in one step.
+   */
   ctx.save();
-  applyOrientation(ctx, orientation, outWidth, outHeight);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(bitmap, 0, 0, outWidth, outHeight);
@@ -172,85 +177,21 @@ async function compressImageCore(
 }
 
 /**
- * Decode a file to a raw bitmap, **without** applying its EXIF orientation.
+ * Decode a file, letting the browser apply its EXIF orientation.
  *
- * `imageOrientation` defaults to `"from-image"`, which makes the browser bake the EXIF rotation into
- * the bitmap. `compressImageCore` then calls `applyOrientation` with the same EXIF value, so the
- * rotation was applied twice — a phone portrait came out sideways, and every face in the photo pool
- * was on its side. Asking for `"none"` gives the raw pixels and leaves exactly one rotation, the one
- * `applyOrientation` performs.
- *
- * The fallback repeats the option rather than calling `createImageBitmap(file)` bare: the bare call
- * re-introduces the default and the double rotation, which is the bug being fixed.
+ * `imageOrientation` defaults to `"from-image"`, so the bitmap comes back **upright and with the
+ * rotated dimensions**. That is what the rest of this function needs, and it is why nothing here
+ * rotates by hand any more — see the note on `applyOrientation` removal below.
  */
 async function decodeImage(file: File): Promise<ImageBitmap> {
   if (typeof createImageBitmap === "function") {
     try {
-      return await createImageBitmap(file, {
-        colorSpaceConversion: "none",
-        imageOrientation: "none",
-      });
+      return await createImageBitmap(file, { colorSpaceConversion: "none" });
     } catch {
-      return await createImageBitmap(file, { imageOrientation: "none" });
+      return await createImageBitmap(file);
     }
   }
   throw new Error("createImageBitmap not available");
-}
-
-async function getOrientation(file: File): Promise<number> {
-  try {
-    const buffer = await file.slice(0, 65536).arrayBuffer();
-    const view = new DataView(buffer);
-    if (view.getUint16(0, false) !== 0xFFD8) return 1;
-    let offset = 2;
-    while (offset < view.byteLength - 2) {
-      const marker = view.getUint16(offset, false);
-      offset += 2;
-      if (marker === 0xFFE1) {
-        const segLen = view.getUint16(offset, false);
-        if (offset + segLen > view.byteLength) return 1;
-        if (view.getUint32(offset + 2, false) !== 0x45786966) return 1;
-        const tiffOffset = offset + 8;
-        const littleEndian = view.getUint16(tiffOffset, false) === 0x4949;
-        const ifdOffset = view.getUint32(tiffOffset + 4, littleEndian);
-        const ifdStart = tiffOffset + ifdOffset;
-        if (ifdStart + 2 > view.byteLength) return 1;
-        const tagCount = view.getUint16(ifdStart, littleEndian);
-        for (let i = 0; i < tagCount; i++) {
-          const entryOffset = ifdStart + 2 + i * 12;
-          if (entryOffset + 12 > view.byteLength) return 1;
-          if (view.getUint16(entryOffset, littleEndian) === 0x0112) {
-            return view.getUint16(entryOffset + 8, littleEndian);
-          }
-        }
-        return 1;
-      } else if ((marker & 0xFF00) !== 0xFF00) {
-        break;
-      } else {
-        offset += view.getUint16(offset, false);
-      }
-    }
-  } catch {
-    /* skip orientation */
-  }
-  return 1;
-}
-
-function applyOrientation(
-  ctx: OffscreenCanvasRenderingContext2D,
-  orientation: number,
-  w: number,
-  h: number,
-) {
-  switch (orientation) {
-    case 2: ctx.transform(-1, 0, 0, 1, w, 0); break;
-    case 3: ctx.transform(-1, 0, 0, -1, w, h); break;
-    case 4: ctx.transform(1, 0, 0, -1, 0, h); break;
-    case 5: ctx.transform(0, 1, 1, 0, 0, 0); break;
-    case 6: ctx.transform(0, 1, -1, 0, w, 0); break;
-    case 7: ctx.transform(0, -1, -1, 0, w, h); break;
-    case 8: ctx.transform(0, -1, 1, 0, 0, h); break;
-  }
 }
 
 /**
