@@ -427,6 +427,38 @@
         return;
       }
 
+      /**
+       * A row that is already saved is terminal too — it will never become a draft.
+       *
+       * `/draft` answers with the envelope's own status, and `committed` means the marks were
+       * verified earlier. Polling it spun for the full 100 s and then reported a timeout, which is
+       * both wrong and expensive: the teacher re-scanned, the capture was refused as a duplicate of
+       * the same committed row, and the sheet waited on a draft that was never coming.
+       */
+      if (
+        payload.status === "committed" ||
+        payload.status === "published" ||
+        payload.status === "not_uploaded"
+      ) {
+        scanLog.warn("extract: poll hit a terminal status", {
+          studentId,
+          attempt,
+          status: payload.status,
+          elapsedMs: Date.now() - pollStarted,
+        });
+        reviewMarksheet = null;
+        reviewErrors =
+          payload.status === "published"
+            ? [
+                "This student's result has already been published. Use Edit & Re-publish from the roster to change it.",
+              ]
+            : [
+                "This student's marks are already saved. Open them from the roster, or use Edit & Re-publish.",
+              ];
+        reviewLoading = false;
+        return;
+      }
+
       // `failed` is terminal — stop polling and show the reason.
       if (payload.status === "failed") {
         scanLog.error("extract: failed", {

@@ -22,11 +22,16 @@ export type Category = z.infer<typeof categoryEnum>;
  * Deliberately not a `z.enum` transform: the value is also compared as a **name** against
  * `sm_student_categories`, where the same number must disappear for the lookup to match.
  */
-export const categoryNameKey = (value: string | null | undefined): string =>
-  (value ?? "")
-    .toUpperCase()
-    .replace(/\s+/g, "")
-    .replace(/[0-9]+$/, "");
+export const categoryNameKey = (value: string | null | undefined): string => {
+  const key = (value ?? "").toUpperCase().replace(/\s+/g, "").replace(/[0-9]+$/, "");
+  /**
+   * `CRECHE` is the one class whose name is not its category. It shares its mark scheme and subject
+   * list with `NURSERY` — the register parser has always mapped it, and the printed log book says
+   * `CRECHE ARM` while the catalogue row says `NURSERY`. Unmapped, a CRECHE sheet throws
+   * "no recognised category" and the whole scan is lost.
+   */
+  return key === "CRECHE" ? "NURSERY" : key;
+};
 
 const TITLES_BY_CATEGORY: Record<Category, readonly string[]> = {
   DAYCARE: [],

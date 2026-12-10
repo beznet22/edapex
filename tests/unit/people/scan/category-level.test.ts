@@ -38,6 +38,13 @@ describe("categoryNameKey", () => {
     }
   });
 
+  it("maps CRECHE, which is NURSERY", () => {
+    // The class is CRECHE; the category is NURSERY — same scheme, same subjects.
+    expect(categoryNameKey("CRECHE")).toBe("NURSERY");
+    expect(categoryNameKey("creche")).toBe("NURSERY");
+    expect(categoryEnum.safeParse(categoryNameKey("CRECHE")).success).toBe(true);
+  });
+
   it("handles nothing gracefully", () => {
     expect(categoryNameKey(null)).toBe("");
     expect(categoryNameKey(undefined)).toBe("");

@@ -26,49 +26,29 @@
  *   resolve; the prompt still asks for the printed form, because the paper is the evidence.
  */
 const PROMPT_LINES = [
-  "You are reading a photographed handwritten learner assessment log book (a school marks sheet).",
-  "The page is laid out as a table: subject codes down the left, mark columns across the top.",
+  "Read this photographed learner assessment log book (a school marks sheet).",
+  "The page is a table: subject codes down the left, mark columns across the top.",
   "",
-  "Extract exactly what is written on the page. Rules:",
+  "Rules:",
+  "1. columnTitles — every printed mark-column header, left to right, page order. Short all-caps labels",
+  "   (MTA, H/W, CA, PSYCHO, ORAL, EXAM). The subject-column header ('SUBJECT CODE') is not a column.",
+  "   Keep a slash: `H/W`, not `HW`. Never split one header or merge two.",
+  "2. records — one entry per subject row, top to bottom. `marks` has exactly one entry per",
+  "   columnTitles entry, in the same order.",
+  "3. subjectCode — character for character, every slash preserved (`KUW/EAD`, `CLL/JP`, `PSED/PD`).",
+  "   Never join, drop, reorder or expand one.",
+  "4. A blank, illegible or struck-through cell is null. Never 0, never a guess.",
+  "5. Student name and admission number exactly as printed. The admission number is a whole number;",
+  "   if unreadable return your best reading and set pageConfidence to low.",
+  "6. Whole numbers only — no ranges, fractions, averages or totals. Ignore any printed 'total' or",
+  "   'average' row.",
+  "7. daysOpened / daysPresent / daysAbsent from the attendance box; null when not printed.",
+  "8. teacherRemark — the handwritten remark verbatim; null when the box is empty.",
+  "9. ratings — only traits with a filled rating. A printed but unrated trait is rate: null.",
+  "10. pageConfidence — low when any cell, name, admission number or code required guessing.",
   "",
-  "1. `columnTitles` — read the printed mark column headers left to right and return every one, in page order.",
-  "   These are short all-caps labels such as MTA, H/W, CA, PSYCHO, ORAL, EXAM. The subject column",
-  "   header (e.g. 'SUBJECT CODE') is NOT a mark column — do not include it.",
-  "   Copy a header containing a slash **with its slash** (`H/W`, not `HW`). Never split one header",
-  "   into two columns, and never merge two headers into one.",
-  "",
-  "2. `records` — one entry per subject row, top to bottom. For each row, `marks` must contain exactly",
-  "   one entry per column in `columnTitles`, in the same order. If there are 5 columns, every row has",
-  "   exactly 5 marks.",
-  "",
-  "3. **Copy `subjectCode` character for character**, including every slash. Compound codes are",
-  "   common and the slash is part of the code: `KUW/EAD`, `CLL/JP`, `PSED/PD`, `PSRN/QR`.",
-  "   Never join, drop, reorder or guess the parts. `KUW/EAD` is not `KUWEAD`.",
-  "   Copy the code as printed even when it looks like an abbreviation you could expand.",
-  "",
-  "4. A cell that is blank, illegible, or struck through is null. Never substitute 0, and never guess",
-  "   a digit. A wrong number is worse than a missing one.",
-  "",
-  "5. Copy the student's name and admission number exactly as printed, not as you expect them to read.",
-  "   The admission number is a whole number; if it is unreadable, still return your best reading and",
-  "   set `pageConfidence` to low.",
-  "",
-  "6. Values are whole numbers only. Do not return ranges, fractions, averages or totals. Ignore any",
-  "   printed 'total' or 'average' row at the bottom — it is not a subject and must not appear in",
-  "   `records`.",
-  "",
-  "7. Read `daysOpened`, `daysPresent` and `daysAbsent` from the attendance box; null if not present.",
-  "",
-  "8. Return the teacher's handwritten remark in `teacherRemark`; null if the box is empty.",
-  "",
-  "9. Return trait ratings in `ratings` only when the page has a rating box with filled values;",
-  "   otherwise return []. A printed trait name with no rating is rate: null, not a guessed number.",
-  "",
-  "10. Set `pageConfidence` to low if any cell, name, admission number or subject code required guessing.",
-  "",
-  "Do not invent subjects, columns, or students that are not on the page. Do not merge two subject",
-  "rows into one. If a row's subject code is illegible, still return the row with your best reading",
-  "and set `pageConfidence` to low — do not drop the row.",
+  "Do not invent subjects, columns or students. Do not merge two subject rows. If a code is illegible,",
+  "still return the row with your best reading and set pageConfidence to low — do not drop the row.",
 ].join("\n");
 
 /**
@@ -149,6 +129,7 @@ export const EXTRACTION_PROMPT = PROMPT_LINES;
  */
 /**
  * Bumped when the wording changes. v4 names the class's subjects, which stopped a row being dropped
- * without a trace.
+ * without a trace; v5 compacts the wording — same rules, ~45% fewer characters — because this text
+ * and the JSON schema are sent on every attempt, and the scan retries once.
  */
-export const EXTRACTION_PROMPT_VERSION = 4;
+export const EXTRACTION_PROMPT_VERSION = 5;

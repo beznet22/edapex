@@ -32,13 +32,12 @@ export const scanColumnSchema = z.object({
     .string()
     .min(1)
     .describe(
-      "Printed mark column header, left to right, e.g. 'MTA', 'H/W', 'CA', 'PSYCHO', 'ORAL', 'EXAM'. " +
-        "Exclude the subject-column header itself."
+      "Mark column header, left to right. Excludes the subject column header."
     ),
   maxMark: integer
     .positive()
     .nullable()
-    .describe("Printed maximum for this column, null when no maximum is printed"),
+    .describe("Printed maximum, else null"),
 });
 
 export const scanRecordSchema = z.object({
@@ -46,30 +45,26 @@ export const scanRecordSchema = z.object({
     .string()
     .min(1)
     .describe(
-      "Subject code exactly as printed in the leftmost column, preserving every slash: " +
-        "'KUW/EAD', 'CLL/JP', 'PSED/PD', 'PSRN/QR', 'BASIC SCIENCE'. The slash is part of the code — " +
-        "'KUW/EAD' must never be returned as 'KUWEAD'."
+      "Code exactly as printed, every slash preserved"
     ),
   marks: z
     .array(integer.nonnegative().nullable())
     .describe(
-      "Exactly one entry per columnTitles entry, in the same order — 5 columns means 5 marks. " +
-        "Null when the cell is blank, illegible or struck through; never 0 as a stand-in."
+      "One per columnTitle, same order. Blank/null, never 0"
     ),
   subjectRemark: z
     .string()
     .nullable()
     .describe(
-      "Free-text cell beside this subject, verbatim. On DAYCARE sheets this is the learning-outcome " +
-        "narrative; on graded sheets a short remark. Null when the cell is blank."
+      "Free text beside the subject, verbatim, else null"
     ),
 });
 
 export const scanRatingSchema = z.object({
-  attribute: z.string().min(1).describe("Trait name as printed, e.g. 'Punctuality'"),
+  attribute: z.string().min(1).describe("Trait name as printed"),
   rate: integer
     .nullable()
-    .describe("Printed rating 1-5, null when the trait is printed but unrated — do not guess"),
+    .describe("1-5, null when not rated"),
 });
 
 export const scanExtractionSchema = z.object({
@@ -77,36 +72,35 @@ export const scanExtractionSchema = z.object({
   daysOpened: integer
     .nonnegative()
     .nullable()
-    .describe("Days the term was open, from the attendance box; null when not printed"),
+    .describe("From the attendance box, else null"),
   daysPresent: integer
     .nonnegative()
     .nullable()
-    .describe("Days the student attended, from the attendance box; null when not printed"),
+    .describe("Attended, else null"),
   daysAbsent: integer
     .nonnegative()
     .nullable()
-    .describe("Days the student was absent, from the attendance box; null when not printed"),
+    .describe("Absent, else null"),
   columnTitles: z
     .array(scanColumnSchema)
     .min(1)
-    .describe("Every mark column header, left to right, in page order"),
+    .describe("Every mark column header, in page order"),
   records: z
     .array(scanRecordSchema)
     .min(1)
     .describe(
-      "One entry per subject row, top to bottom. Never merge two rows. Never include a printed total " +
-        "or average row."
+      "One per subject row, top to bottom. No total row."
     ),
   ratings: z
     .array(scanRatingSchema)
-    .describe("Trait ratings when the page has a filled rating box; otherwise []"),
+    .describe("Filled ratings, else []"),
   teacherRemark: z
     .string()
     .nullable()
-    .describe("The teacher's handwritten remark verbatim; null when the box is empty"),
+    .describe("Remark verbatim, else null"),
   pageConfidence: z
     .enum(["high", "medium", "low"])
-    .describe("How legible the page was; 'low' when any cell, name or code required guessing"),
+    .describe("low when anything required guessing"),
 });
 
 export type ScanExtraction = z.infer<typeof scanExtractionSchema>;
