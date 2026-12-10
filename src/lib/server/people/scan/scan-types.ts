@@ -60,9 +60,10 @@ export interface ScanFailure {
 
 /** What the photographed page itself said. Evidence only — never an identity source. */
 export interface PaperIdentity {
-  fullName: string;
-  admissionNo: number;
-  className: string;
+  /** Null when the box was blank or unreadable — a real occurrence, not an error. */
+  fullName: string | null;
+  admissionNo: number | null;
+  className: string | null;
   level: "match" | "uncertain" | "mismatch";
   similarity: number;
 }
@@ -96,9 +97,9 @@ const documentSchema = z.object({
  * may not be the same child.
  */
 const paperIdentitySchema = z.object({
-  fullName: z.string(),
-  admissionNo: z.number(),
-  className: z.string(),
+  fullName: z.string().nullable(),
+  admissionNo: z.number().nullable(),
+  className: z.string().nullable(),
   level: z.enum(["match", "uncertain", "mismatch"]),
   similarity: z.number(),
 });

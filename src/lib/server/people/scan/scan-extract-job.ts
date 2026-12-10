@@ -115,7 +115,7 @@ const run = async (input: RunExtractionInput): Promise<void> => {
         // A teacher cannot act on "Provider output failed schema validation"; say what to do instead.
         message:
           code === "SCHEMA_REJECTED"
-            ? "The page could not be read reliably. Try again, or upload a clearer photo."
+            ? "The scan was stopped before a draft was ready. Try again — if it happens twice, copy the details and send them on."
             : message,
         code,
         at: new Date().toISOString(),
@@ -156,6 +156,10 @@ const run = async (input: RunExtractionInput): Promise<void> => {
       expectedSubjects,
       category: facts.category,
       columns: categoryColumns(facts.category),
+      pupil: {
+        className: [facts.student.className, facts.student.sectionName].filter((part) => part !== "").join(" "),
+        admissionNo: facts.student.adminNo > 0 ? facts.student.adminNo : null,
+      },
     };
 
     const first = await extractMarksheet({ bytes, staffId: input.staffId, ...seed });

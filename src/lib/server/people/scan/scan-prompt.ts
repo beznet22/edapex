@@ -76,6 +76,15 @@ export function buildExtractionPrompt(input: {
   category?: string;
   /** That category's mark columns with their printed maxima. */
   columns?: readonly { title: string; max: number | null }[];
+  /**
+   * The pupil this scan is for, from our own records — never the roster.
+   *
+   * Only what removes work: the class (which the column scheme hangs on) and the admission number
+   * (which is routinely left blank on the paper, and whose absence used to fail the page). The name
+   * is deliberately **not** seeded: the one check that catches a teacher photographing the wrong
+   * child is comparing a blind read against the record, and a seeded name gets read back.
+   */
+  pupil?: { className?: string | null; admissionNo?: number | null };
 } = {}): string {
   const codes = [...new Set((input.subjects ?? []).map((code) => code.trim().toUpperCase()))].filter(
     (code) => code !== ""
@@ -93,6 +102,19 @@ export function buildExtractionPrompt(input: {
 
   if (input.category) {
     seeded.push("", `Category: ${input.category}`);
+  }
+
+  const pupilClass = input.pupil?.className?.trim() ?? "";
+  const pupilAdmission = input.pupil?.admissionNo ?? null;
+  if (pupilClass !== "" || pupilAdmission !== null) {
+    seeded.push("", "This scan is for:");
+    if (pupilAdmission !== null) seeded.push(`  Admission ${pupilAdmission}`);
+    if (pupilClass !== "") seeded.push(`  Class ${pupilClass}`);
+    seeded.push(
+      "From our records, not the page. Use them to keep the rows aligned with this class's scheme.",
+      "Still read the name box from the page exactly as written — it is checked against our record.",
+      "If an identity box on the page is blank, return null for it. Never copy these values into it."
+    );
   }
 
   if (columns.length > 0) {

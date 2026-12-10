@@ -19,12 +19,26 @@ import { z } from "zod";
 
 const integer = z.number().int();
 
+/**
+ * What the page says about *who* it belongs to. Evidence, never identity — the pupil is already known
+ * from the route, and everything here is cross-checked against the database.
+ *
+ * Every field is nullable, and deliberately so. These boxes are frequently blank on a real log book
+ * (a scanned sheet with an empty Admission No failed the whole page on `positive()` — the marks were
+ * readable and were thrown away over a field nobody needed). A blank box is `null`, never `0`.
+ */
 export const scanStudentSchema = z.object({
-  fullName: z.string().min(1).describe("Student name exactly as handwritten or printed on the page"),
+  fullName: z
+    .string()
+    .nullable()
+    .describe("Student name exactly as handwritten. null when the box is empty or unreadable"),
   admissionNo: integer
-    .positive()
-    .describe("Admission number printed on the page, digits only. Best reading when unclear."),
-  className: z.string().min(1).describe("Class name as printed, e.g. 'NURSERY 1A', 'LOWER BASIC 2B'"),
+    .nullable()
+    .describe("Admission number printed in the box. null when empty or unreadable — never 0"),
+  className: z
+    .string()
+    .nullable()
+    .describe("Class name as printed, e.g. 'NURSERY 1A'. null when blank or unreadable"),
 });
 
 export const scanColumnSchema = z.object({

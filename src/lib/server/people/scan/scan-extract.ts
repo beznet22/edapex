@@ -65,11 +65,13 @@ export async function extractMarksheet(input: {
   expectedSubjects?: readonly string[];
   category?: string;
   columns?: readonly { title: string; max: number | null }[];
+  pupil?: { className?: string | null; admissionNo?: number | null };
 }): Promise<ExtractionResult> {
   const prompt = buildExtractionPrompt({
     subjects: input.expectedSubjects,
     category: input.category,
     columns: input.columns,
+    pupil: input.pupil,
   });
   let response: Awaited<ReturnType<typeof extractStructured<ScanExtraction>>>;
   try {

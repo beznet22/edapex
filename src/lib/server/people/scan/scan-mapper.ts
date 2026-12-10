@@ -4,6 +4,9 @@ import { marksheetSchema, type Category, type MarksRecord, type Marksheet, type 
 import type { ScanExtraction } from "./scan-extraction-schema";
 import { assessIdentity } from "./scan-identity";
 import { matchSubjectCode, normaliseSubjectCode } from "./scan-subject-match";
+
+/** What the page itself said about its owner. Evidence only, and any field may be blank. */
+type PaperRead = { fullName: string | null; admissionNo: number | null; className: string | null };
 import type { ScannerSubject } from "./scan-subject-match";
 export { matchSubjectCode, normaliseSubjectCode } from "./scan-subject-match";
 export type { ScannerSubject, SubjectMatch } from "./scan-subject-match";
@@ -426,7 +429,7 @@ export type ComposedMarksheet =
       errors: string[];
       lowConfidence: string[];
       /** Names read off the paper, kept for the review grid only. Never persisted. */
-      paperIdentity: { fullName: string; admissionNo: number; className: string };
+      paperIdentity: PaperRead;
       identity: { level: "match" | "uncertain" | "mismatch"; similarity: number };
     }
   | {
@@ -445,7 +448,7 @@ export type ComposedMarksheet =
        * not a valid `Marksheet`, but editable, and the errors say what is wrong.
        */
       draftMarksheet: Marksheet | null;
-      paperIdentity: { fullName: string; admissionNo: number; className: string };
+      paperIdentity: PaperRead;
       identity: { level: "match" | "uncertain" | "mismatch"; similarity: number };
     };
 
@@ -478,7 +481,7 @@ export async function composeMarksheet(
    * admission number, but they do not forget whose book they are holding.
    */
   const identity = assessIdentity({
-    paperName: paperIdentity.fullName,
+    paperName: paperIdentity.fullName ?? "",
     paperAdmissionNo: paperIdentity.admissionNo,
     dbName: facts.student.fullName,
     dbAdmissionNo: facts.student.adminNo,
