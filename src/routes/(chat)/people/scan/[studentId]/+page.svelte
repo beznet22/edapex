@@ -362,7 +362,8 @@
     // No "ready" phase: the review sheet covers the camera within a frame, so a success state
     // would never be legible. Reset only once the sheet is up.
     phase = "idle";
-    await openReview(targetStudentId);
+    // The capture id is how the poll tells *our* envelope from the one already on the row.
+    await openReview(targetStudentId, captureId);
   }
 
   /**
@@ -372,7 +373,7 @@
    * sheet would look broken. Polls until the draft lands, then fills the grid. The camera stays
    * mounted underneath, so closing returns to a live viewfinder rather than a cold start.
    */
-  async function openReview(studentId: number): Promise<void> {
+  async function openReview(studentId: number, expectedCaptureId?: string): Promise<void> {
     if (data.examTypeId === null) return;
     reviewStudentId = studentId;
     reviewMarksheet = null;
@@ -407,6 +408,24 @@
           elapsedMs: Date.now() - pollStarted,
         });
         break;
+      }
+
+      /**
+       * Ignore an envelope that is not ours.
+       *
+       * A re-scan is a new capture, so until the server replaces the row the envelope still holds the
+       * *previous* result — and if that result was `committed`, the loop used to give up on it
+       * immediately, showing "already saved" for a capture that was still being written. Comparing
+       * capture ids is the only way to tell "the old row" from "our new one"; without one (opened
+       * from the roster) every envelope is ours by definition.
+       */
+      const ours =
+        expectedCaptureId === undefined ||
+        payload.captureId === undefined ||
+        payload.captureId === expectedCaptureId;
+      if (!ours) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        continue;
       }
 
       /**
@@ -493,6 +512,8 @@
     errors?: string[];
     imageUrl?: string | null;
     failure?: { message?: string };
+    /** Which capture this envelope describes — the poll compares it with the one it just made. */
+    captureId?: string;
   } | null> {
     if (data.examTypeId === null) return null;
     try {
@@ -508,6 +529,7 @@
         errors?: string[];
         imageUrl?: string | null;
         failure?: { message?: string };
+        captureId?: string;
       };
     } catch {
       return null;
