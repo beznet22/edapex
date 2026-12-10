@@ -23,6 +23,5 @@ export const EXAM_MARK_MAXIMUMS: Record<string, Record<string, number>> = {
     GRADEK: { CA1: 20, CA2: 20, HW: 2, REPORT: 4, PSYCHO: 4, EXAM: 50 },
     LOWERBASIC: { MTA: 30, CA: 10, REPORT: 10, EXAM: 50 },
     MIDDLEBASIC: { MTA: 30, CA: 10, REPORT: 10, EXAM: 50 },
-    /** Identical scheme to MIDDLEBASIC — confirmed against the printed UPPER BASIC log book. */
-    UPPERBASIC: { MTA: 30, CA: 10, REPORT: 10, EXAM: 50 },
+    UPPERBASIC: { MTA: 20, CA: 10, REPORT: 10, EXAM: 60 },
 };
