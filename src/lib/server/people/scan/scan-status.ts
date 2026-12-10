@@ -209,12 +209,18 @@ export const canReExtract = (status: ScanUiStatus): boolean => !isVerified(statu
  * verified row either — that would drop a committed marksheet back to `queued` and discard the
  * teacher's edits. Editing a published row is the separate `Edit & Re-publish` flow.
  *
+ * **`committed` is re-capturable; `published` is not.** A committed result is the teacher's own
+ * verified draft — unpublished, so no parent has seen it. The row actions have always offered
+ * `Re-scan` for it (`scan-row-actions.svelte` labels `committed` as "Uploaded" and lists `Re-scan`),
+ * but this predicate refused, so the button answered "already committed" and the teacher had no way
+ * to redo a sheet the model had read badly. Only a published result is protected: that one has gone
+ * to a parent and must change through `Edit & Re-publish`.
+ *
  * This is only safe because `resolveScanStatus` now lets a live envelope win: a legacy row whose
- * publish is known only from a timeline resolves to `published` and stays protected, while a row
- * that was re-scanned resolves to its own draft and can be captured again.
+ * publish is known only from a timeline resolves to `published` and stays protected.
  */
 export const canRecapture = (status: ScanUiStatus | null): boolean =>
-  status === null || !isVerified(status);
+  status === null || status !== "published";
 
 /**
  * Statuses a marksheet may be saved from.

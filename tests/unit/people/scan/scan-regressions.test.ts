@@ -39,8 +39,13 @@ describe("regression: extract must never overwrite a verified marksheet", () => 
 describe("regression: capture must not reset a verified row to queued", () => {
   // Found: `capture` replaced `metadata` unconditionally, dropping a committed marksheet back to
   // `queued` and discarding the teacher's edits.
-  it("refuses a new capture on a committed row", () => {
-    expect(canRecapture("committed")).toBe(false);
+  it("allows a new capture on a committed row", () => {
+    /**
+     * `committed` is the teacher's own verified draft, unpublished — no parent has seen it. The row
+     * actions have always offered `Re-scan` for it (the badge reads "Uploaded"), so refusing here
+     * left a badly-read sheet with no way to redo it.
+     */
+    expect(canRecapture("committed")).toBe(true);
   });
 
   it("refuses a new capture on a published row", () => {

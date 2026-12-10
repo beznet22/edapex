@@ -224,6 +224,27 @@ export function composeRecords(input: ComposeInput): ComposeOutput {
     });
   }
 
+  /**
+   * Every subject the class is assigned must be accounted for on the page.
+   *
+   * A row the model never saw leaves no trace: the rows it *did* return all match, so there are no
+   * errors and the draft looks complete — while a whole subject is silently missing from the report.
+   * That is how a NURSERY sheet with five subjects arrived as four, with nothing to notice.
+   *
+   * A warning rather than an error, because the subject may legitimately not be printed on this
+   * sheet. It is also a warning because `needsSecondPass` re-reads the page once when one appears,
+   * which is the cheapest chance of recovering the missing row before anyone is told about it.
+   */
+  const extractedSubjectIds = new Set(
+    records.map((record) => record.subjectId).filter((id) => id > 0)
+  );
+  const absent = assignedSubjects
+    .filter((subject) => !extractedSubjectIds.has(subject.subjectId))
+    .map((subject) => subject.subjectCode ?? subject.subjectName ?? `#${subject.subjectId}`);
+  if (absent.length > 0) {
+    warnings.push(`The page shows no marks for: ${absent.join(", ")}`);
+  }
+
   const subjects: SubjectAssigned[] = records
     .filter((record) => record.subjectId > 0)
     .map((record) => ({

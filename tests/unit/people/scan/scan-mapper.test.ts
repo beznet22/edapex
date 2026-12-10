@@ -135,6 +135,53 @@ describe("matchSubjectCode", () => {
   });
 });
 
+describe("a subject the page never yielded", () => {
+  /**
+   * The failure this covers: a NURSERY 2 C sheet prints five subjects, the model returned four, and
+   * nothing noticed — every row it *did* return matched, so there were no errors and the draft
+   * looked complete while BIBLE was missing from the report.
+   */
+  const compose = (records: ScanExtraction["records"]) =>
+    composeRecords({
+      extraction: extraction({ records }),
+      category: "NURSERY" as const,
+      assignedSubjects: nurseryCandidates,
+      studentId: 627,
+      examTypeId: 8,
+    });
+
+  const fourOfFive: ScanExtraction["records"] = [
+    { subjectCode: "CLL/JP", marks: [5, 2, 2, 5, 10], subjectRemark: null },
+    { subjectCode: "KUW/EAD", marks: [5, 2, 2, 5, 9], subjectRemark: null },
+    { subjectCode: "PSED/PD", marks: [5, 2, 2, 5, 11], subjectRemark: null },
+    { subjectCode: "PSRN", marks: [5, 2, 2, 5, 8], subjectRemark: null },
+  ];
+
+  it("warns by name about the subject the page did not yield", () => {
+    const { warnings, errors } = compose(fourOfFive);
+    expect(warnings).toContain("The page shows no marks for: BIBLE");
+    // A warning, not an error: the sheet may legitimately not print that subject.
+    expect(errors).toEqual([]);
+  });
+
+  it("says nothing when the page accounts for every assigned subject", () => {
+    const { warnings } = compose([
+      ...fourOfFive,
+      { subjectCode: "BIBLE", marks: [5, 2, 2, 5, 8], subjectRemark: null },
+    ]);
+    expect(warnings.some((warning) => warning.includes("no marks for"))).toBe(false);
+  });
+
+  it("lists every missing subject, not just the first", () => {
+    // Order follows `assignedSubjects`, which is the class's own ordering — assert membership.
+    const { warnings } = compose([fourOfFive[0]]);
+    const line = warnings.find((warning) => warning.startsWith("The page shows no marks for:")) ?? "";
+    for (const code of ["KUW/EAD", "PSED/PD", "PSRN", "BIBLE"]) {
+      expect(line).toContain(code);
+    }
+  });
+});
+
 describe("composeRecords", () => {
   const base = {
     extraction: extraction(),
