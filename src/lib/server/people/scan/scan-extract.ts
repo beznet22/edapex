@@ -1,5 +1,6 @@
 import { buildExtractionPrompt } from "./scan-prompt";
 import {
+  describeScanExtractionIssues,
   findPositionalErrors,
   parseScanExtraction,
   SCAN_EXTRACTION_NAME,
@@ -41,8 +42,8 @@ export interface ExtractionResult {
 
 /** Kept as its own class so the `instanceof` check in the job keeps working unchanged. */
 export class ScanExtractionError extends ExtractionError {
-  constructor(message: string, code: ExtractionFailureCode, retryable: boolean) {
-    super(message, code, retryable);
+  constructor(message: string, code: ExtractionFailureCode, retryable: boolean, detail?: string) {
+    super(message, code, retryable, detail);
     this.name = "ScanExtractionError";
   }
 }
@@ -84,14 +85,19 @@ export async function extractMarksheet(input: {
         safeParse: (value: unknown) => {
           const parsed = parseScanExtraction(value);
           return parsed === null
-            ? { success: false as const, error: new Error("Provider output failed schema validation") }
+            ? {
+                success: false as const,
+                error: new Error(
+                  `Provider output failed schema validation — ${describeScanExtractionIssues(value)}`
+                ),
+              }
             : { success: true as const, data: parsed };
         },
       } as Parameters<typeof extractStructured<ScanExtraction>>[0]["schema"],
     });
   } catch (cause) {
     if (cause instanceof ExtractionError) {
-      throw new ScanExtractionError(cause.message, cause.code, cause.retryable);
+      throw new ScanExtractionError(cause.message, cause.code, cause.retryable, cause.detail);
     }
     throw cause;
   }

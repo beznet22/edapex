@@ -1,4 +1,5 @@
 import { extractMarksheet, ScanExtractionError } from "./scan-extract";
+import { ExtractionError } from "../extraction/provider-client";
 import { collectCellDiffs, needsSecondPass } from "./scan-extract";
 import { readScanFile, writeScanEnvelope } from "./scan-store";
 import { advanceEnvelope, type ScanEnvelope } from "./scan-types";
@@ -104,11 +105,21 @@ const run = async (input: RunExtractionInput): Promise<void> => {
       message,
       elapsedMs,
       cause: cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause),
+      // Which fields the provider got wrong, when that is what failed.
+      detail: cause instanceof ExtractionError ? cause.detail : undefined,
       stack: cause instanceof Error ? cause.stack : undefined,
     });
     const failed = advanceEnvelope(input.extracting, {
       status: "failed",
-      failure: { message, code, at: new Date().toISOString() },
+      failure: {
+        // A teacher cannot act on "Provider output failed schema validation"; say what to do instead.
+        message:
+          code === "SCHEMA_REJECTED"
+            ? "The page could not be read reliably. Try again, or upload a clearer photo."
+            : message,
+        code,
+        at: new Date().toISOString(),
+      },
     });
     await writeScanEnvelope({ ...key, envelope: failed });
   };

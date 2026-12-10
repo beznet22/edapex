@@ -122,6 +122,22 @@ export const parseScanExtraction = (raw: unknown): ScanExtraction | null => {
   return result.success ? result.data : null;
 };
 
+/**
+ * Why the shape was rejected, for the server log.
+ *
+ * `parseScanExtraction` answers null and the scan fails with "Provider output failed schema
+ * validation" — true, and useless: the reply is gone by the time anyone investigates. This is called
+ * only after the parse has already failed, so it costs nothing on the happy path.
+ */
+export const describeScanExtractionIssues = (raw: unknown): string => {
+  const result = scanExtractionSchema.safeParse(raw);
+  if (result.success) return "";
+  return result.error.issues
+    .slice(0, 6)
+    .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+    .join("; ");
+};
+
 /** Cell count used for the per-cell maximum check and for attempt-diff scoring. */
 export const countExtractionCells = (extraction: ScanExtraction): number =>
   extraction.records.reduce((total, record) => total + record.marks.length, 0);

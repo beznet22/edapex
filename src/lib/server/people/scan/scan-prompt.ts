@@ -38,6 +38,7 @@ const PROMPT_LINES = [
   "3. subjectCode — character for character, every slash preserved (`KUW/EAD`, `CLL/JP`, `PSED/PD`).",
   "   Never join, drop, reorder or expand one.",
   "4. A blank, illegible or struck-through cell is null. Never 0, never a guess.",
+  "   `marks` holds numbers or null — never strings, never \"28/30\" or \"N/A\".",
   "5. Student name and admission number exactly as printed. The admission number is a whole number;",
   "   if unreadable return your best reading and set pageConfidence to low.",
   "6. Whole numbers only — no ranges, fractions, averages or totals. Ignore any printed 'total' or",
@@ -130,6 +131,8 @@ export const EXTRACTION_PROMPT = PROMPT_LINES;
 /**
  * Bumped when the wording changes. v4 names the class's subjects, which stopped a row being dropped
  * without a trace; v5 compacts the wording — same rules, ~45% fewer characters — because this text
- * and the JSON schema are sent on every attempt, and the scan retries once.
+ * and the JSON schema are sent on every attempt, and the scan retries once. v5 also states the cell
+ * type outright: a model that answers "28/30" or "N/A" is rejected by the schema, and the whole page
+ * is lost over a formatting choice.
  */
 export const EXTRACTION_PROMPT_VERSION = 5;

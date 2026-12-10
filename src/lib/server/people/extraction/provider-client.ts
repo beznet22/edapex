@@ -38,7 +38,9 @@ export class ExtractionError extends Error {
   constructor(
     message: string,
     readonly code: ExtractionFailureCode,
-    readonly retryable: boolean
+    readonly retryable: boolean,
+    /** Which fields the provider got wrong. Never shown to a teacher; logged when the scan fails. */
+    readonly detail?: string
   ) {
     super(message);
     this.name = "ExtractionError";
@@ -225,10 +227,43 @@ const decode = <T>(input: { text: string | null; schema: z.ZodType<T> }): T => {
 
   const result = input.schema.safeParse(parsed);
   if (!result.success) {
-    throw new ExtractionError("Provider output failed schema validation", "SCHEMA_REJECTED", false);
+    /**
+     * Name the fields. "Provider output failed schema validation" alone cannot be investigated after
+     * the fact — the raw reply is gone by the time anyone reads the log, and every shape mistake looks
+     * identical. Six paths is enough to tell a missing `records` from a string where a number belongs.
+     */
+    const detail = result.error.issues
+      .slice(0, 6)
+      .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
+      .join("; ");
+    throw new ExtractionError(
+      "Provider output failed schema validation",
+      "SCHEMA_REJECTED",
+      false,
+      detail
+    );
   }
   return result.data;
 };
+
+/**
+ * Reads the reply, and re-asks once if the shape was wrong.
+ *
+ * A schema rejection is a formatting slip, not a wrong answer: the model is nondeterministic and the
+ * page was readable. Losing the whole scan — and asking the teacher to photograph it again — costs
+ * more than one more call to the same provider. A second rejection propagates.
+ */
+async function decodeWithOneRetry<T>(
+  read: () => Promise<string | null>,
+  schema: z.ZodType<T>
+): Promise<T> {
+  try {
+    return decode({ text: await read(), schema });
+  } catch (cause) {
+    if (!(cause instanceof ExtractionError) || cause.code !== "SCHEMA_REJECTED") throw cause;
+    return decode({ text: await read(), schema });
+  }
+}
 
 /**
  * DeepSeek first, Gemini only when DeepSeek is unreachable or rate-limited.
@@ -242,9 +277,8 @@ export async function extractStructured<T>(input: {
 }): Promise<ExtractionResponse<T>> {
   const startedDeepSeek = Date.now();
   try {
-    const payload = await callDeepSeek(input.request);
     return {
-      data: decode({ text: readDeepSeekText(payload), schema: input.schema }),
+      data: await decodeWithOneRetry(() => callDeepSeek(input.request).then(readDeepSeekText), input.schema),
       provider: "deepseek",
       model: DEEPSEEK_MODEL,
       durationMs: Date.now() - startedDeepSeek,
