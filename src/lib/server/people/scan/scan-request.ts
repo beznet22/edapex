@@ -92,11 +92,54 @@ export async function resolveScanRequest(input: {
   };
 }
 
+/**
+ * A SvelteKit `error(status, message)` is a decision, not a fault.
+ *
+ * `scan-access` refuses an out-of-school student with `error(400, "Student not found")`. Thrown from
+ * inside `guard`, that reached the generic branch and became a 500 — the caller could not tell a
+ * refusal from a crash, and the client's retry logic treated it as retryable.
+ */
+const isHttpErrorLike = (value: unknown): value is { status: number; body: { message?: string } } => {
+  if (typeof value !== "object" || value === null) return false;
+  if (!("status" in value) || !("body" in value)) return false;
+  return typeof value.status === "number";
+};
+
+/** Some helpers throw a serialised `{"message":"…"}` rather than an Error. */
+const readSerialisedMessage = (value: unknown): string | null => {
+  if (typeof value !== "string" || !value.trimStart().startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (typeof parsed === "object" && parsed !== null && "message" in parsed && typeof parsed.message === "string") {
+      return parsed.message;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
+
 /** Maps every scan error shape onto a JSON envelope; never leaks a stack or an image. */
 export const toErrorResponse = (cause: unknown): Response => {
+  if (isHttpErrorLike(cause)) {
+    return Response.json({ error: cause.body.message ?? "Not available" }, { status: cause.status });
+  }
+  const serialised = readSerialisedMessage(cause);
+  if (serialised) {
+    return Response.json({ error: serialised }, { status: 400 });
+  }
   if (cause instanceof ScanRequestError) {
     return Response.json({ error: cause.message }, { status: cause.status });
   }
+  /**
+   * Log before answering. Without this a 500 reads only "Unexpected scan error" — the message is
+   * deliberately vague for the teacher, but it also hid the cause from every log, so the only way to
+   * investigate was to reproduce under a debugger.
+   */
+  console.error("[scan] request failed", {
+    error: cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause),
+    stack: cause instanceof Error ? cause.stack : undefined,
+  });
   const message = cause instanceof Error ? cause.message : "Unexpected scan error";
   return Response.json({ error: message }, { status: 500 });
 };

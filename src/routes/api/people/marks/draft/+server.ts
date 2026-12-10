@@ -9,16 +9,22 @@ import { guard, requireNumber, resolveScanRequest } from "$lib/server/people/sca
 /**
  * Reads a marksheet back for the review grid.
  *
- * Two sources, in order of authority:
+ * **The envelope wins whenever it exists, in every state — including states with no marksheet.** That
+ * is the whole rule. It used to apply only to envelopes that carried a marksheet, and everything else
+ * fell through to the committed result, which produced two failures that looked unrelated:
  *
- * 1. **The scan envelope** (`teacher_remarks.metadata`) — a draft the scanner produced, or a row
- *    the scanner committed. This is the working copy and it wins.
- * 2. **The committed result** via `getStudentResult` — for the ~648 students whose marks predate
- *    this feature. Those rows have real `sm_result_stores` / `sm_mark_stores` data but no envelope,
- *    because the column did not exist when they were saved. Without this fallback `View Mark`
- *    showed an empty grid for almost every student in the school.
+ * - an extraction that was still running was reported as `committed`, so a client waiting for its
+ *   own capture saw "already saved" six seconds in and the draft never appeared;
+ * - a draft that composition had rejected (marksheet intentionally null, reason in `validation`) was
+ *   reported as "nothing here", so the teacher saw an empty grid instead of the error.
  *
- * Neither present means the student genuinely has nothing to review.
+ * Both are the same mistake: an envelope that exists was being described as an envelope that does
+ * not. Any state this endpoint invents on the envelope's behalf will eventually contradict it again,
+ * so it now reports `status`, `marksheet` and `validation` exactly as stored.
+ *
+ * The committed result is only read when there is **no envelope at all** — the ~648 students whose
+ * marks predate the scanner and were never scanned, whose rows have `sm_result_stores` data but no
+ * `teacher_remarks.metadata`.
  */
 export const GET: RequestHandler = async ({ url, locals }) =>
   guard(async () => {
@@ -41,12 +47,11 @@ export const GET: RequestHandler = async ({ url, locals }) =>
       academicId: context.academicId,
     });
 
-    // A scanner envelope is authoritative — it may hold uncommitted edits the result rows lack.
-    if (envelope?.marksheet) {
+    if (envelope) {
       return json(
         {
           status: envelope.status,
-          marksheet: envelope.marksheet,
+          marksheet: envelope.marksheet ?? null,
           warnings: envelope.validation.warnings,
           errors: envelope.validation.errors,
           lowConfidence: envelope.validation.lowConfidence,
@@ -65,8 +70,8 @@ export const GET: RequestHandler = async ({ url, locals }) =>
       );
     }
 
-    // Fall back to whatever is already committed. `examId` here is the TERM id (`sm_exam_types`),
-    // not `sm_exams.id` — see the note in scan-publish.ts.
+    // No envelope: a result saved before the scanner existed. `examId` here is the TERM id
+    // (`sm_exam_types`), not `sm_exams.id` — see the note in scan-publish.ts.
     const assessment = await createAssessmentServiceForRequest(
       createTenantContext({
         schoolId: context.schoolId,
@@ -84,19 +89,17 @@ export const GET: RequestHandler = async ({ url, locals }) =>
     });
 
     if (committed) {
-      const published = envelope?.status === "published";
       return json(
         {
-          // Presented as `committed` unless the envelope says published; either way the marks
-          // exist, which is what the grid needs to render.
-          status: published ? "published" : "committed",
+          status: "committed",
           marksheet: committed,
           warnings: [],
           errors: [],
           lowConfidence: [],
           failure: null,
-          captureId: envelope?.captureId ?? null,
-          readOnly: published,
+          // Not a capture: claiming an id here is what let a client mistake this row for its own.
+          captureId: null,
+          readOnly: false,
           // Legacy committed rows predate the envelope, so there is nothing the paper said.
           paperIdentity: null,
           imageUrl: null,
@@ -105,30 +108,18 @@ export const GET: RequestHandler = async ({ url, locals }) =>
       );
     }
 
-    /**
-     * No marksheet — but the envelope may still hold a finished, unreadable draft.
-     *
-     * Composition rejects an extraction it cannot map (a subject that is not assigned, a column that
-     * belongs to another class's scheme) and leaves `marksheet` null on purpose, so the teacher can
-     * see the rows and fix them. This branch used to answer with an empty errors list, and the review
-     * sheet read that as "No draft marks to review for this student" — the draft was there the whole
-     * time, with the reason in `validation`. Surface it.
-     */
     return json(
       {
-        status: envelope?.status ?? "not_uploaded",
+        status: "not_uploaded",
         marksheet: null,
-        warnings: envelope?.validation.warnings ?? [],
-        errors: envelope?.validation.errors ?? [],
-        lowConfidence: envelope?.validation.lowConfidence ?? [],
-        failure: envelope?.failure ?? null,
-        captureId: envelope?.captureId ?? null,
+        warnings: [],
+        errors: [],
+        lowConfidence: [],
+        failure: null,
+        captureId: null,
         readOnly: false,
-        paperIdentity: envelope?.paperIdentity ?? null,
-        imageUrl:
-          envelope?.document && envelope.status !== "queued"
-            ? `/api/people/marks/image/${envelope.captureId}?student=${studentId}&exam=${examTypeId}`
-            : null,
+        paperIdentity: null,
+        imageUrl: null,
       },
       { headers: { "cache-control": "no-store" } }
     );

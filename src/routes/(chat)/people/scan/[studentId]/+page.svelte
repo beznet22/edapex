@@ -8,6 +8,7 @@
   import ScanViewfinder from "$lib/components/people/scan/scan-viewfinder.svelte";
   import MarksReviewSheet from "$lib/components/people/scan/marks-review-sheet.svelte";
   import {
+    assessCapturedPage,
     assessQuality,
     frameDelta,
     isSteady,
@@ -242,6 +243,28 @@
 
     phase = "preparing";
     const compressed = await compressScan(file);
+
+    /**
+     * The shutter already fired, so this is the last cheap moment to refuse a photo.
+     *
+     * A frame with the page pushed into a corner passes brightness and blur, then spends two model
+     * calls on a picture that cannot produce a saveable draft — the teacher waits, reads nonsense and
+     * re-shoots anyway. Checking the stored photo, not the preview, is what makes it reliable: the
+     * preview frame is not the one uploaded.
+     */
+    const captured = await assessCaptured(file);
+    if (!captured.ok) {
+      phase = "idle";
+      scanLog.warn("capture: rejected", {
+        studentId: student.id,
+        verdict: captured.verdict,
+        sharpness: Math.round(captured.sharpness),
+        coverage: Number(captured.coverage.toFixed(3)),
+        centreInk: Number(captured.centreInk.toFixed(3)),
+      });
+      toast.error(captured.message);
+      return;
+    }
     const form = new FormData();
     form.set("file", compressed.file);
     form.set("studentId", String(student.id));
@@ -373,6 +396,22 @@
    * sheet would look broken. Polls until the draft lands, then fills the grid. The camera stays
    * mounted underneath, so closing returns to a live viewfinder rather than a cold start.
    */
+  /** Runs the capture gate over the photo that will actually be uploaded. */
+  async function assessCaptured(file: Blob) {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      if (!context) return assessCapturedPage(null);
+      context.drawImage(bitmap, 0, 0);
+      return assessCapturedPage(sampleFrame(canvas));
+    } finally {
+      bitmap.close();
+    }
+  }
+
   async function openReview(studentId: number, expectedCaptureId?: string): Promise<void> {
     if (data.examTypeId === null) return;
     reviewStudentId = studentId;
@@ -417,12 +456,10 @@
        * *previous* result — and if that result was `committed`, the loop used to give up on it
        * immediately, showing "already saved" for a capture that was still being written. Comparing
        * capture ids is the only way to tell "the old row" from "our new one"; without one (opened
-       * from the roster) every envelope is ours by definition.
+       * from the roster) every envelope is ours by definition. An envelope with no id at all is the
+       * legacy committed fallback, which is never ours — the server stopped pretending otherwise.
        */
-      const ours =
-        expectedCaptureId === undefined ||
-        payload.captureId === undefined ||
-        payload.captureId === expectedCaptureId;
+      const ours = expectedCaptureId === undefined || payload.captureId === expectedCaptureId;
       if (!ours) {
         await new Promise((resolve) => setTimeout(resolve, 600));
         continue;
