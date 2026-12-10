@@ -69,6 +69,7 @@
   let reviewSaving = $state(false);
   let reviewLoading = $state(false);
   let reviewStudentId = $state<number | null>(null);
+  let reviewCaptureId = $state<string | null>(null);
   let activeIndex = $state(0);
 
   const roster = $derived(data.roster);
@@ -396,6 +397,27 @@
    * sheet would look broken. Polls until the draft lands, then fills the grid. The camera stays
    * mounted underneath, so closing returns to a live viewfinder rather than a cold start.
    */
+  /**
+   * The block the teacher copies when a scan goes wrong.
+   *
+   * Everything needed to identify the run without asking a follow-up question: who, which paper,
+   * which capture, what the server said, and when. The capture id is what ties it to a server log.
+   */
+  const reviewDiagnostic = $derived(
+    [
+      "Scan problem report",
+      `Student: ${data.student.fullName ?? "unknown"} (ADM ${data.student.admissionNo ?? "?"}, id ${data.student.id})`,
+      `Exam type: ${data.examTypeId ?? "?"} · Class: ${data.student.classId ?? "?"}/${data.student.sectionId ?? "?"}`,
+      `Status: ${reviewLoading ? "loading" : reviewErrors.length > 0 ? "failed" : "no draft"}`,
+      `Capture: ${reviewCaptureId ?? "none"}`,
+      `When: ${new Date().toISOString()}`,
+      `Page: ${typeof location === "undefined" ? "" : location.href}`,
+      reviewErrors.length > 0 ? `Errors: ${reviewErrors.join(" | ")}` : "Errors: none",
+      reviewWarnings.length > 0 ? `Warnings: ${reviewWarnings.join(" | ")}` : "Warnings: none",
+      `Device: ${typeof navigator === "undefined" ? "" : navigator.userAgent}`,
+    ].join("\n")
+  );
+
   /** Runs the capture gate over the photo that will actually be uploaded. */
   async function assessCaptured(file: Blob) {
     const bitmap = await createImageBitmap(file);
@@ -421,6 +443,7 @@
     reviewImageUrl = null;
     reviewLoading = true;
     reviewOpen = true;
+    reviewCaptureId = expectedCaptureId ?? null;
 
     /**
      * Outlast the server's 90 s watchdog, so the sheet never gives up on a run that is still
@@ -771,6 +794,7 @@
   imageUrl={reviewImageUrl}
   warnings={reviewWarnings}
   errors={reviewErrors}
+  diagnostic={reviewDiagnostic}
   busy={reviewSaving}
   onsave={(marksheet) => void saveReview(marksheet)}
   onrescan={() => {

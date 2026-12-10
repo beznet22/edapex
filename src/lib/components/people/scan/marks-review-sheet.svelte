@@ -11,6 +11,10 @@
   import { Spinner } from "$lib/components/ui/spinner";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import ImageIcon from "@lucide/svelte/icons/image";
+  import Copy from "@lucide/svelte/icons/copy";
+  import Check from "@lucide/svelte/icons/check";
+  import TriangleAlert from "@lucide/svelte/icons/triangle-alert";
+  import { toast } from "svelte-sonner";
   import { EXAM_MARK_MAXIMUMS } from "$lib/constants/assessment";
   import type { Marksheet } from "$lib/schema/marksheet";
   import type { ScanUiStatus } from "$lib/server/people/people-types";
@@ -39,6 +43,7 @@
     busy = false,
     loading = false,
     readOnly = false,
+    diagnostic = null,
     onsave,
     onrescan,
     onclose,
@@ -55,11 +60,59 @@
     loading?: boolean;
     /** Published results are read-only until `Edit & Re-publish` unlocks them. */
     readOnly?: boolean;
+    /** A ready-to-send description of what went wrong, copied verbatim by the teacher. */
+    diagnostic?: string | null;
     onsave: (marksheet: Marksheet) => void;
     onrescan: () => void;
     /** Back: the draft is kept and the teacher returns to the camera. */
     onclose?: () => void;
   } = $props();
+
+  let copied = $state(false);
+
+  /**
+   * What to say when there is no draft.
+   *
+   * The status is what the server actually reported — `failed` carries a reason, `committed` means
+   * the marks are already saved, `not_uploaded` means nothing was captured. Each needs a different
+   * sentence, because each needs a different action.
+   */
+  const nothingTitle = $derived(
+    status === "failed"
+      ? "This sheet could not be read"
+      : status === "committed" || status === "published"
+        ? "These marks are already saved"
+        : status === "queued" || status === "extracting"
+          ? "Still reading this sheet"
+          : "No marks captured yet"
+  );
+
+  const nothingHint = $derived(
+    status === "failed"
+      ? "Nothing was saved. Try again, or send the details below so the cause can be fixed."
+      : status === "committed" || status === "published"
+        ? "Open the result from the roster and use Edit & Re-publish to change it."
+        : status === "queued" || status === "extracting"
+          ? "Give it a moment, then reopen this student."
+          : "Upload a scan for this student first."
+  );
+
+  const nothingLines = $derived(
+    (errors.length > 0 ? errors : warnings).slice(0, 4).map((line) => line.replace(/^Attempts disagree: /, "Read twice with different values — "))
+  );
+
+  const copyReport = async (): Promise<void> => {
+    const report =
+      diagnostic ??
+      [`Scan problem`, `Status: ${status}`, ...errors.map((line) => `Error: ${line}`)].join("\n");
+    try {
+      await navigator.clipboard.writeText(report);
+      copied = true;
+      setTimeout(() => (copied = false), 2000);
+    } catch {
+      toast.error("Could not copy — select the text and copy it manually");
+    }
+  };
 
   let draft = $state<Marksheet | null>(null);
   let edited = $state<Set<string>>(new Set());
@@ -253,8 +306,34 @@
         Reading the page…
       </div>
     {:else if !draft}
-      <div class="px-1 py-10 text-center text-sm text-muted-foreground">
-        No draft marks to review for this student.
+      <!--
+        The empty grid was the least useful thing this sheet could show: "No draft marks" told the
+        teacher nothing they could act on and nothing they could report. This says what happened, and
+        copies a report that can be pasted into a message unchanged.
+      -->
+      <div class="mx-auto flex w-full max-w-md flex-col items-center gap-4 px-1 py-10 text-center">
+        <div class="flex size-11 items-center justify-center rounded-full bg-muted">
+          <TriangleAlert class="size-5 text-muted-foreground" />
+        </div>
+        <div class="space-y-1">
+          <p class="text-sm font-medium">{nothingTitle}</p>
+          <p class="text-xs text-muted-foreground">{nothingHint}</p>
+        </div>
+        {#if nothingLines.length > 0}
+          <ul class="w-full space-y-1.5 rounded-md border bg-muted/40 p-3 text-left text-xs text-muted-foreground">
+            {#each nothingLines as line}
+              <li class="flex gap-2"><span class="text-foreground/40">•</span><span>{line}</span></li>
+            {/each}
+          </ul>
+        {/if}
+        <Button variant="outline" size="sm" onclick={copyReport}>
+          {#if copied}
+            <Check class="mr-2 size-4" /> Copied
+          {:else}
+            <Copy class="mr-2 size-4" /> Copy details
+          {/if}
+        </Button>
+        <p class="text-[11px] text-muted-foreground">Send the copied details to support if this repeats.</p>
       </div>
     {:else}
       <div class="flex flex-wrap items-center gap-2">

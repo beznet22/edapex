@@ -388,6 +388,20 @@
   let reviewMarkSheet = $state<import("$lib/schema/marksheet").Marksheet | null>(null);
   let reviewWarnings = $state<string[]>([]);
   let reviewErrors = $state<string[]>([]);
+  /** Same block the scanner offers — the roster is where most of these are opened. */
+  const reviewDiagnostic = $derived(
+    [
+      "Scan problem report",
+      `Student: ${reviewRow?.fullName ?? "unknown"} (ADM ${reviewRow?.admissionNo ?? "?"}, id ${reviewRow?.id ?? "?"})`,
+      `Exam type: ${reviewExamTypeId ?? "?"}`,
+      `Status: ${reviewRow?.scanStatus ?? "unknown"}`,
+      `When: ${new Date().toISOString()}`,
+      `Page: ${typeof location === "undefined" ? "" : location.href}`,
+      reviewErrors.length > 0 ? `Errors: ${reviewErrors.join(" | ")}` : "Errors: none",
+      reviewWarnings.length > 0 ? `Warnings: ${reviewWarnings.join(" | ")}` : "Warnings: none",
+      `Device: ${typeof navigator === "undefined" ? "" : navigator.userAgent}`,
+    ].join("\n")
+  );
   let reviewPaperName = $state<string | null>(null);
   let reviewImageUrl = $state<string | null>(null);
   let reviewLoading = $state(false);
@@ -620,6 +634,7 @@
   warnings={reviewWarnings}
   errors={reviewErrors}
   paperName={reviewPaperName}
+  diagnostic={reviewDiagnostic}
   busy={reviewSaving}
   onsave={(marksheet) => void handleSaveReview(marksheet)}
   onrescan={() => {
