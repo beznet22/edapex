@@ -215,6 +215,23 @@ const callGemini = async (request: ExtractionRequest): Promise<unknown> => {
   return response.json();
 };
 
+/** Field paths from a Zod error, or the message when the checker is a custom adapter. */
+const summariseSchemaError = (error: unknown): string => {
+  if (typeof error !== "object" || error === null) return String(error);
+  if ("issues" in error && Array.isArray(error.issues)) {
+    return error.issues
+      .slice(0, 6)
+      .map((issue: unknown) => {
+        if (typeof issue !== "object" || issue === null) return String(issue);
+        const path = "path" in issue && Array.isArray(issue.path) ? issue.path.join(".") : "";
+        const message = "message" in issue && typeof issue.message === "string" ? issue.message : "";
+        return `${path || "(root)"}: ${message}`;
+      })
+      .join("; ");
+  }
+  return "message" in error && typeof error.message === "string" ? error.message : "shape rejected";
+};
+
 const decode = <T>(input: { text: string | null; schema: z.ZodType<T> }): T => {
   if (!input.text) throw new ExtractionError("Provider returned no text", "EMPTY_RESPONSE", false);
 
@@ -231,16 +248,17 @@ const decode = <T>(input: { text: string | null; schema: z.ZodType<T> }): T => {
      * Name the fields. "Provider output failed schema validation" alone cannot be investigated after
      * the fact — the raw reply is gone by the time anyone reads the log, and every shape mistake looks
      * identical. Six paths is enough to tell a missing `records` from a string where a number belongs.
+     *
+     * The `safeParse` result is not always a Zod error: the scan passes an adapter that checks
+     * position and shape itself and reports a plain `Error`. Reading `.issues` off it threw a
+     * TypeError, which escaped as `EXTRACT_FAILED` — so the diagnosis broke every rejection it was
+     * meant to explain. Both shapes are handled.
      */
-    const detail = result.error.issues
-      .slice(0, 6)
-      .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
-      .join("; ");
     throw new ExtractionError(
       "Provider output failed schema validation",
       "SCHEMA_REJECTED",
       false,
-      detail
+      summariseSchemaError(result.error)
     );
   }
   return result.data;
