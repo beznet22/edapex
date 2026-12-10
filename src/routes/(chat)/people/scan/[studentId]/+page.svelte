@@ -26,10 +26,8 @@
     primeAudioFeedback,
   } from "$lib/people/scan/capture-feedback";
   import { canUseTorch, setTorch } from "$lib/people/scan/torch";
-  import {
-    createQueuedCaptureId,
-    enqueueCapture,
-  } from "$lib/people/scan/scan-queue";
+  import { createQueuedCaptureId, enqueueCapture } from "$lib/people/scan/scan-queue";
+  import { decideCaptureOutcome } from "$lib/people/scan/capture-decision";
   import type { Marksheet } from "$lib/schema/marksheet";
   import type { PageData } from "./$types";
 
@@ -329,7 +327,45 @@
       }
       throw new Error(message);
     }
-    const { captureId } = (await captureResponse.json()) as { captureId: string };
+    const {
+      captureId,
+      duplicate,
+      status: existingStatus,
+    } = (await captureResponse.json()) as {
+      captureId: string;
+      duplicate?: boolean;
+      status?: string;
+    };
+
+    /**
+     * A duplicate is not a new read.
+     *
+     * The server answers `202` both for "started" and for "I already hold this capture", so the sheet
+     * opened and waited on a capture that would never produce a fresh draft. Opening the review is
+     * only right when the existing capture has something to review.
+     */
+    const outcome = decideCaptureOutcome({ duplicate: duplicate === true, status: existingStatus });
+    if (outcome === "already-saved") {
+      phase = "idle";
+      scanLog.warn("capture: duplicate of a saved row", {
+        studentId: student.id,
+        captureId,
+        status: existingStatus,
+      });
+      toast.info(
+        existingStatus === "published"
+          ? "That sheet is already published. Use Edit & Re-publish from the roster to change it."
+          : "That sheet is already saved. Use Edit & Re-publish from the roster to change it."
+      );
+      return;
+    }
+    if (outcome === "already-reading") {
+      scanLog.info("capture: duplicate still being read", { studentId: student.id, captureId });
+      toast.info("That photo is still being read — waiting for it.");
+      phase = "extracting";
+      await openReview(student.id, captureId);
+      return;
+    }
 
     phase = "extracting";
     const extractStarted = Date.now();
