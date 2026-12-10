@@ -168,9 +168,32 @@ const run = async (input: RunExtractionInput): Promise<void> => {
       const second = await extractMarksheet({ bytes, staffId: input.staffId, ...seed });
       attempts = [...attempts, second.attempt];
       cellDiffs = collectCellDiffs(extraction, second.extraction);
-      extraction = second.extraction;
-      provider = second.provider;
-      model = second.model;
+
+      /**
+       * Keep the attempt that names this pupil.
+       *
+       * A second read only helps when both looked at the same page. Given a photo where the sheet is
+       * out of frame, one attempt echoes the seeded subjects with no marks and the other invents a
+       * name, a subject list and numbers — and the retry used to win by arriving last, turning a page
+       * that could have been retaken into nonsense the teacher had to read. If the retry cannot
+       * match the pupil and the first attempt could, the retry is discarded.
+       */
+      const secondCheck = await compose(second.extraction);
+      const keepFirst =
+        firstCheck.identity.level !== "mismatch" && secondCheck.identity.level === "mismatch";
+      if (!keepFirst) {
+        extraction = second.extraction;
+        provider = second.provider;
+        model = second.model;
+      } else {
+        console.warn("[scan/extract] discarded the retry — it did not match this pupil", {
+          studentId: input.studentId,
+          captureId: input.captureId,
+          first: firstCheck.identity.level,
+          retry: secondCheck.identity.level,
+          retryName: second.extraction.student?.fullName,
+        });
+      }
     }
 
     const finalCheck = await compose(extraction);

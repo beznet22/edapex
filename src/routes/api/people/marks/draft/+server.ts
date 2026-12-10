@@ -105,18 +105,30 @@ export const GET: RequestHandler = async ({ url, locals }) =>
       );
     }
 
+    /**
+     * No marksheet — but the envelope may still hold a finished, unreadable draft.
+     *
+     * Composition rejects an extraction it cannot map (a subject that is not assigned, a column that
+     * belongs to another class's scheme) and leaves `marksheet` null on purpose, so the teacher can
+     * see the rows and fix them. This branch used to answer with an empty errors list, and the review
+     * sheet read that as "No draft marks to review for this student" — the draft was there the whole
+     * time, with the reason in `validation`. Surface it.
+     */
     return json(
       {
         status: envelope?.status ?? "not_uploaded",
         marksheet: null,
-        warnings: [],
-        errors: [],
-        lowConfidence: [],
+        warnings: envelope?.validation.warnings ?? [],
+        errors: envelope?.validation.errors ?? [],
+        lowConfidence: envelope?.validation.lowConfidence ?? [],
         failure: envelope?.failure ?? null,
         captureId: envelope?.captureId ?? null,
         readOnly: false,
         paperIdentity: envelope?.paperIdentity ?? null,
-        imageUrl: null,
+        imageUrl:
+          envelope?.document && envelope.status !== "queued"
+            ? `/api/people/marks/image/${envelope.captureId}?student=${studentId}&exam=${examTypeId}`
+            : null,
       },
       { headers: { "cache-control": "no-store" } }
     );
