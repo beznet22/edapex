@@ -11,6 +11,23 @@ export const categoryEnum = z.enum([
 ]);
 export type Category = z.infer<typeof categoryEnum>;
 
+/**
+ * A category name reduced to the family the enum knows.
+ *
+ * The **level lives on the class, not the category** — `LOWER BASIC 1`, `2` and `3` are all
+ * `LOWERBASIC`, and `UPPER BASIC 7` is `UPPERBASIC`. Rows and model output still print the number
+ * (`LOWERBASIC1`, `UPPER BASIC 7`), so a strict parse rejects a value that is obviously right and
+ * the scan dies at commit. Strip the trailing number, and let the class carry it.
+ *
+ * Deliberately not a `z.enum` transform: the value is also compared as a **name** against
+ * `sm_student_categories`, where the same number must disappear for the lookup to match.
+ */
+export const categoryNameKey = (value: string | null | undefined): string =>
+  (value ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, "")
+    .replace(/[0-9]+$/, "");
+
 const TITLES_BY_CATEGORY: Record<Category, readonly string[]> = {
   DAYCARE: [],
   GRADEK: ["CA1", "CA2", "HW", "REPORT", "PSYCHO", "EXAM"],

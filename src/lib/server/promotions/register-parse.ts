@@ -249,8 +249,9 @@ function normaliseStatus(value: string): RegisterStatus {
 }
 
 function normaliseCategory(value: string): string {
-  const key = collapse(value).toLowerCase();
-  return CATEGORY_BY_KEY[key] ?? collapse(value).toUpperCase();
+  // `lower basic 1` / `LOWERBASIC1` are the family `LOWERBASIC` — the level belongs to the class.
+  const key = collapse(value).toLowerCase().replace(/[0-9]+$/, "");
+  return CATEGORY_BY_KEY[key] ?? key.toUpperCase();
 }
 
 /**

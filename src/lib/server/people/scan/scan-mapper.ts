@@ -8,7 +8,7 @@ import type { ScannerSubject } from "./scan-subject-match";
 export { matchSubjectCode, normaliseSubjectCode } from "./scan-subject-match";
 export type { ScannerSubject, SubjectMatch } from "./scan-subject-match";
 
-const TITLES_BY_CATEGORY: Record<Category, readonly string[]> = {
+export const TITLES_BY_CATEGORY: Record<Category, readonly string[]> = {
   DAYCARE: [],
   GRADEK: ["CA1", "CA2", "HW", "REPORT", "PSYCHO", "EXAM"],
   LOWERBASIC: ["MTA", "CA", "REPORT", "EXAM"],
@@ -16,6 +16,19 @@ const TITLES_BY_CATEGORY: Record<Category, readonly string[]> = {
   NURSERY: ["CA", "ORAL", "PSYCHO", "HW", "EXAM"],
   UPPERBASIC: ["MTA", "CA", "REPORT", "EXAM"],
 };
+
+/**
+ * The category's mark columns with their printed maxima.
+ *
+ * Seeded into the extraction prompt the same way `instructions.md` does it: naming the exact columns
+ * stops the model inventing one (`H/W` where the schema says `HW`) or dropping one, and the maxima
+ * let it notice a mark that cannot be right before the mapper rejects the row.
+ */
+export const categoryColumns = (category: Category): { title: string; max: number | null }[] =>
+  TITLES_BY_CATEGORY[category].map((title) => ({
+    title,
+    max: EXAM_MARK_MAXIMUMS[category]?.[title] ?? null,
+  }));
 
 /**
  * Uppercase, drop everything that is not alphanumeric or `/`, then **sort the slash-separated

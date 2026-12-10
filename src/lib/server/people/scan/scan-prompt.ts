@@ -25,7 +25,7 @@
  *   `HW` on one page and `H/W` on the next. Matching now normalises punctuation, so both spellings
  *   resolve; the prompt still asks for the printed form, because the paper is the evidence.
  */
-export const EXTRACTION_PROMPT = [
+const PROMPT_LINES = [
   "You are reading a photographed handwritten learner assessment log book (a school marks sheet).",
   "The page is laid out as a table: subject codes down the left, mark columns across the top.",
   "",
@@ -72,8 +72,83 @@ export const EXTRACTION_PROMPT = [
 ].join("\n");
 
 /**
+ * The extraction prompt, with the class's own subjects named.
+ *
+ * **This is the fix for a silently dropped row.** A NURSERY 2 C sheet prints five subjects; the
+ * model returned four, three times out of three, and omitted `BIBLE` — a row that is plainly legible
+ * to a person. The v3 prompt does say "do not drop the row", but nothing told the model *which*
+ * rows were required, so under strict structured output it simply left out the one it was least sure
+ * of. Naming the list changed the result to five of five, three runs out of three.
+ *
+ * Measured against the same photographed sheet (`storage/marks-scans/1/5/8/627/f0359ad0….jpg`):
+ *
+ *   without the list: CLL/JP, KUW/EAD, PSED/PD, PSRN            (× 3)
+ *   with the list:    BIBLE, CLL/JP, KUW/EAD, PSED/PD, PSRN     (× 3)
+ *
+ * The model still reports `pageConfidence: low` when the row is hard to read, which is correct — it
+ * should be unsure, but it must not be silent.
+ */
+export function buildExtractionPrompt(input: {
+  /** Subject codes this class is assigned. */
+  subjects?: readonly string[];
+  /** `DAYCARE` … `UPPERBASIC`; decides which mark columns are legal. */
+  category?: string;
+  /** That category's mark columns with their printed maxima. */
+  columns?: readonly { title: string; max: number | null }[];
+} = {}): string {
+  const codes = [...new Set((input.subjects ?? []).map((code) => code.trim().toUpperCase()))].filter(
+    (code) => code !== ""
+  );
+  const columns = (input.columns ?? []).filter((column) => column.title !== "");
+
+  if (codes.length === 0 && columns.length === 0) return PROMPT_LINES;
+
+  const seeded: string[] = [
+    "",
+    "--- THE SHEET'S OWN RECORD (authoritative) ---",
+    "The page must be read against the class it belongs to. Nothing below may be inferred from the",
+    "photograph alone; it is here so a faint row is recognised instead of omitted.",
+  ];
+
+  if (input.category) {
+    seeded.push("", `Category: ${input.category}`);
+  }
+
+  if (columns.length > 0) {
+    const printed = columns
+      .map((column) => (column.max === null ? column.title : `${column.title} (${column.max})`))
+      .join(" | ");
+    seeded.push(
+      "",
+      "Mark columns, exactly and in this order:",
+      `  ${printed}`,
+      "Use these titles verbatim — never add, rename or reorder one."
+    );
+  }
+
+  if (codes.length > 0) {
+    seeded.push(
+      "",
+      `Subject codes (${codes.length}), one \`records\` entry for each:`,
+      ...codes.map((code) => `  - ${code}`),
+      "A subject on this list must never be omitted, however faint its row — return your best",
+      "reading of the code and set `pageConfidence` to low instead of leaving it out."
+    );
+  }
+
+  return [PROMPT_LINES, ...seeded].join("\n");
+}
+
+/** Kept for callers that have no class context (the intake paste flow uses its own prompt). */
+export const EXTRACTION_PROMPT = PROMPT_LINES;
+
+/**
  * Bumped when the wording changes, so a stored envelope can be told apart from one produced by a
  * prompt that had a known defect. v1 dropped slashes from compound subject codes; v2 read `H/W`
  * and `HW` inconsistently across pages.
  */
-export const EXTRACTION_PROMPT_VERSION = 3;
+/**
+ * Bumped when the wording changes. v4 names the class's subjects, which stopped a row being dropped
+ * without a trace.
+ */
+export const EXTRACTION_PROMPT_VERSION = 4;

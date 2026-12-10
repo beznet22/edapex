@@ -1,4 +1,4 @@
-import { EXTRACTION_PROMPT } from "./scan-prompt";
+import { buildExtractionPrompt } from "./scan-prompt";
 import {
   findPositionalErrors,
   parseScanExtraction,
@@ -57,12 +57,24 @@ export class ScanExtractionError extends ExtractionError {
 export async function extractMarksheet(input: {
   bytes: Buffer;
   staffId: number;
+  /**
+   * The class's own record, named in the prompt so the model cannot silently drop a row it did not
+   * read confidently. Seeded from the database, the way `instructions.md` does it.
+   */
+  expectedSubjects?: readonly string[];
+  category?: string;
+  columns?: readonly { title: string; max: number | null }[];
 }): Promise<ExtractionResult> {
+  const prompt = buildExtractionPrompt({
+    subjects: input.expectedSubjects,
+    category: input.category,
+    columns: input.columns,
+  });
   let response: Awaited<ReturnType<typeof extractStructured<ScanExtraction>>>;
   try {
     response = await extractStructured({
       request: {
-        prompt: EXTRACTION_PROMPT,
+        prompt,
         schemaName: SCAN_EXTRACTION_NAME,
         jsonSchema: scanExtractionJsonSchema,
         imageBase64: input.bytes.toString("base64"),

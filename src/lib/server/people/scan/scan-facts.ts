@@ -17,7 +17,7 @@ import {
 } from "$lib/server/db/sms-schema";
 import { base64url } from "$lib/server/mastra/tools/operations/parent";
 import { SettingsService } from "$lib/server/service/settings.service";
-import { categoryEnum, type Category, type Marksheet } from "$lib/schema/marksheet";
+import { categoryEnum, categoryNameKey, type Category, type Marksheet } from "$lib/schema/marksheet";
 import type { ScannerSubject } from "./scan-mapper";
 
 /**
@@ -46,8 +46,9 @@ export interface ScanFacts {
  * Every failure here is a hard error: a guessed category would persist wrong marks.
  */
 export const toCategory = (name: string | null, studentId: number): Category => {
-  const normalised = (name ?? "").toUpperCase().replace(/\s+/g, "");
-  const parsed = categoryEnum.safeParse(normalised);
+  // `categoryNameKey` also drops a trailing level (`LOWERBASIC1`), which the catalogue and the model
+  // both print even though the category family does not carry it.
+  const parsed = categoryEnum.safeParse(categoryNameKey(name));
   if (!parsed.success) {
     throw new Error(`Student ${studentId} has no recognised category (found "${name ?? "null"}")`);
   }

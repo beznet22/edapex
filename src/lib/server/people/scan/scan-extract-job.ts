@@ -4,6 +4,7 @@ import { readScanFile, writeScanEnvelope } from "./scan-store";
 import { advanceEnvelope, type ScanEnvelope } from "./scan-types";
 import { composeMarksheet } from "./scan-mapper";
 import { loadScanFacts } from "./scan-facts";
+import { categoryColumns } from "./scan-mapper";
 
 /**
  * Runs extraction **detached from the request**.
@@ -134,7 +135,19 @@ const run = async (input: RunExtractionInput): Promise<void> => {
         examTitles: facts.examTitles,
       });
 
-    const first = await extractMarksheet({ bytes, staffId: input.staffId });
+    // Name the class's subjects: without them the model omits a row it is unsure of, and the draft
+    // looks complete while a subject is missing.
+    const expectedSubjects = facts.assignedSubjects
+      .map((subject) => subject.subjectCode)
+      .filter((code): code is string => typeof code === "string" && code !== "");
+
+    const seed = {
+      expectedSubjects,
+      category: facts.category,
+      columns: categoryColumns(facts.category),
+    };
+
+    const first = await extractMarksheet({ bytes, staffId: input.staffId, ...seed });
 
     let extraction = first.extraction;
     let provider = first.provider;
@@ -152,7 +165,7 @@ const run = async (input: RunExtractionInput): Promise<void> => {
     ) {
       // Exactly one re-extract. DeepSeek is nondeterministic (§3c), so a second pass can recover a
       // misread — but both attempts are kept and any cell disagreement is surfaced.
-      const second = await extractMarksheet({ bytes, staffId: input.staffId });
+      const second = await extractMarksheet({ bytes, staffId: input.staffId, ...seed });
       attempts = [...attempts, second.attempt];
       cellDiffs = collectCellDiffs(extraction, second.extraction);
       extraction = second.extraction;
