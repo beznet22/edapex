@@ -25,6 +25,7 @@ import { base64url } from "jose";
 import { eq } from "drizzle-orm";
 import { ScopedRepositoryProvider } from "$lib/server/mastra/scoped-repository";
 import type { TenantContext } from "$lib/server/mastra/tenant-context";
+import { dev } from "$app/environment";
 import { pageToHtml } from "$lib/server/helpers";
 import { generate } from "$lib/server/helpers/pdf-generator";
 import { SMTPClient } from "$lib/server/helpers/smtp";
@@ -38,19 +39,6 @@ import { padMissingRecords } from "$lib/server/mastra/tools/operations/reporting
 import type { SubjectAssigned } from "$lib/schema/marksheet";
 import ResultTemplate from "$lib/components/template/ResultTemplate.svelte";
 import ResultEmail from "$lib/components/template/result-email.svelte";
-
-/**
- * Who a result email actually goes to.
- *
- * `SMTP_TO` is a **delivery override**: when it is set, every result goes to that inbox instead of to
- * the parent. It exists so a publish can be verified end to end — the PDF, the template, the mail
- * path — without mailing hundreds of parents. Because it applies in production builds too, leaving it
- * set means parents never receive their results, so it is named here rather than buried in the send.
- */
-export const resultRecipient = (
-  override: string | undefined | null,
-  parentEmail: string | undefined | null
-): string => (override ?? "").trim() || (parentEmail ?? "").trim();
 
 export interface PublishResultsParams {
   studentIds: number[];
@@ -260,8 +248,7 @@ export class AssessmentPublisherService {
         const content = render(ResultEmail as any, { props: emailProps });
         html = pageToHtml(content.body, content.head);
 
-        const recipient = resultRecipient(env.SMTP_TO, student.parentEmail);
-        if (recipient === "") {
+        if (!(dev ? env.SMTP_TO : student.parentEmail)) {
           // A missing guardian address used to reach nodemailer as `undefined` and come back as an
           // opaque send failure; name it so the row can be fixed.
           processingErrors.push(`Student ${studentId}: no parent email on record`);
@@ -270,7 +257,7 @@ export class AssessmentPublisherService {
 
         return {
           from: `"${school.name}" <${school.email}>`,
-          to: recipient,
+          to: dev ? env.SMTP_TO : student.parentEmail,
           subject: reportSettings.resultEmailSubject,
           html,
           attachments: [
