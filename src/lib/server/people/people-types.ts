@@ -365,6 +365,21 @@ export type PeoplePageData = {
   };
 };
 
+/** One pupil found by the cross-year search, with where they last sat. */
+export type StudentSearchHit = {
+  studentId: number;
+  fullName: string;
+  admissionNo: number | null;
+  /** `sm_students.active_status`: 0 means the pupil row itself is switched off. */
+  studentActive: number;
+  className: string | null;
+  sectionName: string | null;
+  academicYear: string | null;
+  /** The enrolment row's own flags. Both are why a pupil can be invisible. */
+  recordActive: number | null;
+  isDefault: number | null;
+};
+
 /** One pupil already enrolled in the target year, and who put them there. */
 export type ClaimedRow = {
   studentId: number;

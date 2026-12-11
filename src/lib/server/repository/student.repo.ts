@@ -39,6 +39,7 @@ import type {
   StudentEditOptions,
   StudentEditRow,
   StudentRosterRow,
+  StudentSearchHit,
   StudentStats,
 } from "$lib/server/people/people-types";
 
@@ -496,14 +497,24 @@ export class StudentRepository extends BaseRepository {
         eq(studentRecords.academicId, academicId),
         eq(studentRecords.classId, classId),
         eq(studentRecords.sectionId, sectionId),
-        eq(studentRecords.isDefault, 1),
-        eq(studentRecords.activeStatus, 1),
         eq(studentRecords.isGraduate, 0),
       ];
-      // A student removed from the school must not appear on a class roster by default. When the
-      // viewer opts in, both columns have to agree, so re-activated pupils are not hidden by a
-      // stale record flag.
-      if (!params.includeInactive) conditions.push(eq(smStudents.activeStatus, 1));
+      /**
+       * A roster is the pupils who are *in* the class: the enrolment is the default one, it is
+       * active, and the pupil is active. All three have to be demanded together and relaxed together.
+       *
+       * Only the pupil flag used to be relaxed, so a pupil whose enrolment row was deactivated — what
+       * a bad promotion leaves behind — was invisible with "show inactive" off *and* on. Student 261
+       * sat in MIDDLE BASIC 4 A with `is_default = 0, active_status = 0` and could not be found from
+       * any screen.
+       */
+      if (!params.includeInactive) {
+        conditions.push(
+          eq(studentRecords.isDefault, 1),
+          eq(studentRecords.activeStatus, 1),
+          eq(smStudents.activeStatus, 1)
+        );
+      }
       if (q) {
         const pattern = `%${q}%`;
         conditions.push(
@@ -593,6 +604,77 @@ export class StudentRepository extends BaseRepository {
    * `getClassRosterPage`'s filters — same active/graduate/default rules — so the gate and the list
    * can never disagree about who is in the class.
    */
+  /**
+   * Find a pupil by name or admission number, **across every year and every class**.
+   *
+   * Every other list is scoped: the roster needs a current, active, default enrolment; the claim pool
+   * needs a *previous*-year record and no target-year one. Between them sits a hole — a pupil whose
+   * target-year row was deactivated by a bad promotion belongs to neither, so staff searching for her
+   * were told she did not exist. This method has no such precondition: it reads the pupil table and
+   * attaches whichever enrolment is newest, active or not, so the answer can be "here she is, and
+   * here is why you cannot see her".
+   */
+  async searchStudentsEverywhere(params: {
+    schoolId: number;
+    q: string;
+    limit?: number;
+  }): Promise<StudentSearchHit[]> {
+    return this.withErrorHandling(async () => {
+      const limit = params.limit ?? 20;
+      const pattern = `%${params.q}%`;
+      const nameExpr = sql<string>`COALESCE(NULLIF(${smStudents.fullName}, ''), CONCAT_WS(' ', ${smStudents.firstName}, ${smStudents.lastName}))`;
+
+      const rows = await this.db
+        .select({
+          studentId: smStudents.id,
+          fullName: nameExpr,
+          admissionNo: smStudents.admissionNo,
+          studentActive: smStudents.activeStatus,
+          className: smClasses.className,
+          sectionName: smSections.sectionName,
+          academicId: studentRecords.academicId,
+          academicYear: smAcademicYears.year,
+          recordActive: studentRecords.activeStatus,
+          isDefault: studentRecords.isDefault,
+        })
+        .from(smStudents)
+        .leftJoin(studentRecords, eq(studentRecords.studentId, smStudents.id))
+        .leftJoin(smClasses, eq(smClasses.id, studentRecords.classId))
+        .leftJoin(smSections, eq(smSections.id, studentRecords.sectionId))
+        .leftJoin(smAcademicYears, eq(smAcademicYears.id, studentRecords.academicId))
+        .where(
+          and(
+            eq(smStudents.schoolId, params.schoolId),
+            or(
+              sql`${nameExpr} LIKE ${pattern}`,
+              sql`CAST(${smStudents.admissionNo} AS CHAR) LIKE ${pattern}`
+            )
+          )
+        )
+        // Newest enrolment first within a pupil, so the kept row is the current one.
+        .orderBy(asc(nameExpr), desc(studentRecords.academicId))
+        .limit(limit * 4);
+
+      const seen = new Map<number, StudentSearchHit>();
+      for (const row of rows) {
+        if (seen.has(row.studentId)) continue;
+        seen.set(row.studentId, {
+          studentId: row.studentId,
+          fullName: row.fullName,
+          admissionNo: row.admissionNo,
+          studentActive: row.studentActive,
+          className: row.className,
+          sectionName: row.sectionName,
+          academicYear: row.academicYear,
+          recordActive: row.recordActive,
+          isDefault: row.isDefault,
+        });
+        if (seen.size >= limit) break;
+      }
+      return [...seen.values()];
+    }, "searchStudentsEverywhere");
+  }
+
   async getActiveRosterStudentIds(params: {
     schoolId: number;
     academicId: number;
@@ -606,11 +688,16 @@ export class StudentRepository extends BaseRepository {
         eq(studentRecords.academicId, params.academicId),
         eq(studentRecords.classId, params.classId),
         eq(studentRecords.sectionId, params.sectionId),
-        eq(studentRecords.isDefault, 1),
-        eq(studentRecords.activeStatus, 1),
         eq(studentRecords.isGraduate, 0),
       ];
-      if (!params.includeInactive) conditions.push(eq(smStudents.activeStatus, 1));
+      // Kept in step with `getClassRosterPage`: the same three flags, relaxed by the same toggle.
+      if (!params.includeInactive) {
+        conditions.push(
+          eq(studentRecords.isDefault, 1),
+          eq(studentRecords.activeStatus, 1),
+          eq(smStudents.activeStatus, 1)
+        );
+      }
 
       const rows = await this.db
         .select({ id: smStudents.id })

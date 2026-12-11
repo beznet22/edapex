@@ -11,7 +11,7 @@
   import PeopleEmptyState from "./people-empty-state.svelte";
   import PeopleTable from "./people-table.svelte";
   import PersonCell from "./person-cell.svelte";
-  import type { PoolRow } from "$lib/server/people/people-types";
+  import type { PoolRow, StudentSearchHit } from "$lib/server/people/people-types";
   import type { ClaimedRow } from "$lib/server/promotions/claim.service";
   import { searchTerms, slicePool } from "$lib/promotions/pool-filter";
 
@@ -79,6 +79,62 @@
     /** The pupil currently being transferred. */
     transferring?: number | null;
   } = $props();
+
+  /**
+   * The answer to "I searched and there was nothing".
+   *
+   * The pool is "last year, not yet enrolled in this one", so it cannot show a pupil who already
+   * holds a row in the target year — including a row a bad promotion left deactivated. That is how a
+   * learner becomes unreachable from every screen while still sitting in the database. The lookup is
+   * a request rather than a prop because this tab's search is client-side: a server-rendered list
+   * would only update on a real navigation, which is exactly the round trip that used to steal the
+   * caret out of the search box.
+   */
+  let hits = $state<StudentSearchHit[]>([]);
+  let hitsFor = $state("");
+
+  $effect(() => {
+    const term = q.trim();
+    if (term.length < 2) {
+      hits = [];
+      hitsFor = "";
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/people/students/search?q=${encodeURIComponent(term)}`);
+        if (!response.ok) return;
+        const body = (await response.json()) as { hits?: StudentSearchHit[] };
+        if (cancelled) return;
+        hits = body.hits ?? [];
+        hitsFor = term;
+      } catch {
+        // Offline or the request failed: the local pool search still works, so say nothing.
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  });
+
+  /** Rows already visible above, so the block does not repeat them. */
+  const knownIds = $derived(
+    new Set([...rows.map((row) => row.studentId), ...claimed.map((row) => row.studentId)])
+  );
+  const hitRows = $derived(
+    q.trim().length >= 2 && hitsFor === q.trim()
+      ? hits.filter((hit) => !knownIds.has(hit.studentId))
+      : []
+  );
+
+  const hitReason = (hit: StudentSearchHit): string => {
+    if (hit.className === null) return "no enrolment on record";
+    if (hit.studentActive === 0) return "pupil marked inactive";
+    if (hit.recordActive === 0 || hit.isDefault === 0) return "enrolment deactivated";
+    return "enrolled this year";
+  };
 
   /**
    * Live search — **entirely client-side**.
@@ -384,6 +440,48 @@
         {total} pupil(s) to claim.
       {/if}
     </p>
+
+    {#if hitRows.length > 0}
+      <!--
+        The answer to "I searched and there was nothing". Everything above is scoped to pupils who
+        are *not yet* enrolled; this block ignores the scope and says where each match actually sits,
+        because "not in this list" and "not in the school" are very different answers.
+      -->
+      <div class="rounded-lg border border-border bg-muted/40 p-3">
+        <p class="mb-2 text-sm font-medium text-foreground">
+          Found outside this list ({hitRows.length})
+        </p>
+        <ul class="flex flex-col gap-2">
+          {#each hitRows as hit (hit.studentId)}
+            <li class="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+              <span class="flex min-w-0 items-baseline gap-2">
+                <span class="truncate font-medium text-foreground">{hit.fullName}</span>
+                <span class="tabular-nums text-muted-foreground">
+                  {hit.admissionNo ?? "no admission no"}
+                </span>
+              </span>
+              <span class="flex items-baseline gap-2 text-muted-foreground">
+                <span>
+                  {#if hit.className}
+                    {`${hit.className}${hit.sectionName ?? ""}`}{hit.academicYear ? ` · ${hit.academicYear}` : ""}
+                  {:else}
+                    —
+                  {/if}
+                </span>
+                <Badge variant={hit.studentActive === 0 || hit.recordActive === 0 || hit.isDefault === 0 ? "secondary" : "outline"}>
+                  {hitReason(hit)}
+                </Badge>
+              </span>
+            </li>
+          {/each}
+        </ul>
+        <p class="mt-2 text-xs text-muted-foreground">
+          This list only holds last year’s pupils who have no row in the current year. A match above
+          may be under <span class="text-foreground">Claimed</span>, or on the
+          <span class="text-foreground">Roster</span> tab with “show inactive” on.
+        </p>
+      </div>
+    {/if}
 
     {#if rows.length === 0 && blocked === null && years === null}
       <!-- First paint: the pool has not arrived. Distinct from "nothing to claim", which is a real
