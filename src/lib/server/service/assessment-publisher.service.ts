@@ -38,7 +38,19 @@ import { padMissingRecords } from "$lib/server/mastra/tools/operations/reporting
 import type { SubjectAssigned } from "$lib/schema/marksheet";
 import ResultTemplate from "$lib/components/template/ResultTemplate.svelte";
 import ResultEmail from "$lib/components/template/result-email.svelte";
-import { dev } from "$app/environment";
+
+/**
+ * Who a result email actually goes to.
+ *
+ * `SMTP_TO` is a **delivery override**: when it is set, every result goes to that inbox instead of to
+ * the parent. It exists so a publish can be verified end to end — the PDF, the template, the mail
+ * path — without mailing hundreds of parents. Because it applies in production builds too, leaving it
+ * set means parents never receive their results, so it is named here rather than buried in the send.
+ */
+export const resultRecipient = (
+  override: string | undefined | null,
+  parentEmail: string | undefined | null
+): string => (override ?? "").trim() || (parentEmail ?? "").trim();
 
 export interface PublishResultsParams {
   studentIds: number[];
@@ -248,9 +260,17 @@ export class AssessmentPublisherService {
         const content = render(ResultEmail as any, { props: emailProps });
         html = pageToHtml(content.body, content.head);
 
+        const recipient = resultRecipient(env.SMTP_TO, student.parentEmail);
+        if (recipient === "") {
+          // A missing guardian address used to reach nodemailer as `undefined` and come back as an
+          // opaque send failure; name it so the row can be fixed.
+          processingErrors.push(`Student ${studentId}: no parent email on record`);
+          return null;
+        }
+
         return {
           from: `"${school.name}" <${school.email}>`,
-          to: dev ? env.SMTP_TO : student.parentEmail,
+          to: recipient,
           subject: reportSettings.resultEmailSubject,
           html,
           attachments: [

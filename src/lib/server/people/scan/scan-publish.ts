@@ -140,9 +140,17 @@ export async function publishScans(input: PublishScanInput): Promise<PublishScan
     for (const row of result.results) {
       if (typeof row.studentId === "number") sentIds.add(row.studentId);
     }
+    /**
+     * The publisher returns two kinds of error: per-student ones (`Student 42: no parent email`) and
+     * whole-batch ones (an SMTP refusal, "No valid results to send"). Only the first kind used to be
+     * read, so an SMTP rejection surfaced as "Publish did not report this student" — true, useless,
+     * and what hid the reason the team needed.
+     */
+    const batchReason = result.errors.find((error) => !/^Student \d+:/.test(error)) ?? null;
     for (const studentId of group.studentIds) {
       if (sentIds.has(studentId)) continue;
-      const reason = result.errors.find((error) => error.includes(`Student ${studentId}`));
+      const reason =
+        result.errors.find((error) => error.includes(`Student ${studentId}`)) ?? batchReason;
       if (reason) failureReasons.set(studentId, reason);
     }
   }
