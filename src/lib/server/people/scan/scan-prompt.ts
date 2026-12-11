@@ -134,8 +134,9 @@ export function buildExtractionPrompt(input: {
       "",
       `Subject codes (${codes.length}), one \`records\` entry for each:`,
       ...codes.map((code) => `  - ${code}`),
-      "A subject on this list must never be omitted, however faint its row — return your best",
-      "reading of the code and set `pageConfidence` to low instead of leaving it out."
+      "Every printed row belongs to one of these codes: match it and return it, however faint the row.",
+      "A code with no printed row must not be returned. An invented row of blanks is worse than a",
+      "missing one, because nothing downstream can tell the two apart."
     );
   }
 
@@ -146,15 +147,15 @@ export function buildExtractionPrompt(input: {
 export const EXTRACTION_PROMPT = PROMPT_LINES;
 
 /**
- * Bumped when the wording changes, so a stored envelope can be told apart from one produced by a
- * prompt that had a known defect. v1 dropped slashes from compound subject codes; v2 read `H/W`
- * and `HW` inconsistently across pages.
+ * A record of the wording, for attribution when a prompt generation turns out to have a defect.
+ *
+ * v1 dropped slashes from compound subject codes; v2 read `H/W` and `HW` inconsistently; v4 names the
+ * class's subjects, which stopped a row being dropped without a trace; v5 compacts the text — same
+ * rules, ~45% fewer characters — and states the cell type outright, since a model answering "28/30" is
+ * rejected by the schema and the page is lost over a formatting choice. v6 stops demanding a row for
+ * every assigned code: the model obeyed and invented a blank row for a subject the page never printed.
+ *
+ * Nothing reads this yet — it is not written into the envelope — so it documents generations rather
+ * than distinguishing them.
  */
-/**
- * Bumped when the wording changes. v4 names the class's subjects, which stopped a row being dropped
- * without a trace; v5 compacts the wording — same rules, ~45% fewer characters — because this text
- * and the JSON schema are sent on every attempt, and the scan retries once. v5 also states the cell
- * type outright: a model that answers "28/30" or "N/A" is rejected by the schema, and the whole page
- * is lost over a formatting choice.
- */
-export const EXTRACTION_PROMPT_VERSION = 5;
+export const EXTRACTION_PROMPT_VERSION = 6;
