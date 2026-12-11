@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Marksheet, Student } from "$lib/schema/marksheet";
+  import { isGradersCategory } from "$lib/constants/assessment";
 
   interface Props {
     records: Marksheet["records"];
@@ -38,7 +39,7 @@
   aria-label="Student Records"
 >
   <caption class="sr-only">Student Records for {fullName}</caption>
-  {#if category == "MIDDLEBASIC" || category == "LOWERBASIC"}
+  {#if isGradersCategory(category)}
     <thead>
       <tr
         class="print:bg-violet-900 bg-neutral text-neutral-content uppercase print:text-slate-300 text-xs leading-normal"
@@ -89,7 +90,7 @@
           {/if}
         </td>
 
-        {#if category == "MIDDLEBASIC" || category == "LOWERBASIC"}
+        {#if isGradersCategory(category)}
           {#each record.titles as title}
             <td class="py-3 px-6 text-center whitespace-nowrap relative group">
               <span>{getMarkByTitle(record, title) ?? "-"}</span>

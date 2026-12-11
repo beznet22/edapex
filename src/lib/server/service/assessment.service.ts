@@ -8,7 +8,7 @@ import {
   type StudentInput,
   type StudentRatings,
 } from "$lib/schema/result-input";
-import { AttributeRemark, EXAM_MARK_MAXIMUMS } from "$lib/constants/assessment";
+import { AttributeRemark, EXAM_MARK_MAXIMUMS, isGradersCategory } from "$lib/constants/assessment";
 import {
   categoryEnum,
   type Category,
@@ -61,6 +61,23 @@ type MarkScoreData = {
   fullMarks: number;
   originalName?: string;
   isAbsent?: boolean;
+};
+
+/**
+ * The grade a score earns in a category, without a service instance.
+ *
+ * Exported so the rule can be tested directly: it lived only on the class, and when UPPER BASIC was
+ * left out of the comparison an Upper Basic pupil was graded on the EYFS bands. A pure function is
+ * the cheapest place to make that impossible to miss.
+ */
+export const gradeForCategory = (
+  score: number,
+  category: Category
+): { grade: string; color?: string } => {
+  const ranges: readonly { min: number; max: number; grade: string; color: string }[] =
+    isGradersCategory(category) ? GRADE_RANGES.GRADERS : GRADE_RANGES.EYFS;
+  const match = ranges.find((range) => score >= range.min && score <= range.max);
+  return match ? { grade: match.grade, color: match.color } : { grade: "N/A", color: "bg-gray-200" };
 };
 
 export class AssessmentService {
@@ -1165,9 +1182,7 @@ export class AssessmentService {
   }
 
   getGrade(score: number, category: Category): { grade: string; color?: string } {
-    const ranges = (category === "LOWERBASIC" || category === "MIDDLEBASIC" ? GRADE_RANGES.GRADERS : GRADE_RANGES.EYFS) as any;
-    const match = ranges.find((r: any) => score >= r.min && score <= r.max);
-    return match ? { grade: match.grade, color: match.color } : { grade: "N/A", color: "bg-gray-200" };
+    return gradeForCategory(score, category);
   }
 
   private parseAddress(address: string) {

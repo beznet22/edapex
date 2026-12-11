@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Marksheet } from "$lib/schema/marksheet";
+  import { isGradersCategory } from "$lib/constants/assessment";
 
   interface Props {
     score: Marksheet["score"];
@@ -9,9 +10,7 @@
   let { score, student }: Props = $props();
 
   // Check if student type is GRADERS
-  const isBasic = $derived(
-    student.category === "MIDDLEBASIC" || student.category === "LOWERBASIC",
-  );
+  const isBasic = $derived(isGradersCategory(student.category));
 
   // Grading system text based on student type
   const gradingSystemText = $derived(

@@ -6,6 +6,7 @@
   import StudentRatings from "./StudentRatings.svelte";
   import TeacherRemark from "./TeacherRemark.svelte";
   import type { Marksheet } from "$lib/schema/marksheet";
+  import { isGradersCategory } from "$lib/constants/assessment";
 
   interface Props {
     data: Marksheet;
@@ -33,7 +34,7 @@
   {/if}
 
   <!-- Student Ratings (for GRADERS only) -->
-  {#if category === "MIDDLEBASIC" || (category === "LOWERBASIC" && data.ratings.length > 0)}
+  {#if isGradersCategory(category) && data.ratings.length > 0}
     <StudentRatings ratings={data.ratings} />
   {/if}
 

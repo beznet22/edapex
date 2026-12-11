@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Transcript } from "$lib/schema/transcript";
+  import { isGradersCategory } from "$lib/constants/assessment";
 
   interface Props {
     score: {
@@ -13,9 +14,7 @@
 
   let { score, category }: Props = $props();
 
-  const isBasic = $derived(
-    category === "MIDDLEBASIC" || category === "LOWERBASIC",
-  );
+  const isBasic = $derived(isGradersCategory(category));
 
   const gradingSystemText = $derived(
     isBasic
