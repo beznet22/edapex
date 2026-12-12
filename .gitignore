@@ -71,3 +71,7 @@ scripts/sql/edapexdb.sql.gz
 # Local agent tooling state (mirrors .kimchi/)
 .commandcode/
 docs/people-page/assets
+
+# Headless endpoint docs — dev-only, like the endpoint they describe (REPORT_JSON_ENDPOINT_ENABLED)
+# and local fetch scripts. Never shipped.
+/docs/headless/
