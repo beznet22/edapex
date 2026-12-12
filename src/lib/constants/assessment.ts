@@ -1,3 +1,5 @@
+import { dev } from "$app/environment";
+
 export enum AttributeEnum {
     Poor = 1,
     Fair,
@@ -25,6 +27,22 @@ export const AttributeRemark = {
  */
 export const isGradersCategory = (category: string): boolean =>
   category === "LOWERBASIC" || category === "MIDDLEBASIC" || category === "UPPERBASIC";
+
+/**
+ * Whether the unauthenticated marksheet-JSON endpoint (`GET /api/people/marks/report`) serves.
+ *
+ * It is keyed off SvelteKit's `dev` (`$app/environment`), which Vite resolves from its **mode**:
+ * `true` under `pnpm run dev`, `false` in a production build, whatever the host sets
+ * `NODE_ENV` to. `process.env.NODE_ENV` would be the wrong signal here — it is `undefined` in the
+ * built server unless the host exports it, so `NODE_ENV === "production"` silently reads as "not
+ * production" and the endpoint would serve. The mode is baked in at build time and cannot drift.
+ *
+ * To open it on prod, change this to `true`.
+ *
+ * The endpoint performs no sign-in check, by design: it exists to fetch raw marksheets for an
+ * external renderer. That is exactly why it defaults off where pupils' data is reachable.
+ */
+export const REPORT_JSON_ENDPOINT_ENABLED: boolean = dev;
 
 /**
  * Maximum marks per exam title, keyed by student category.

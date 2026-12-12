@@ -91,10 +91,21 @@ export class ResultsRepository extends BaseRepository {
     }, "getClassSectionById");
   }
 
-  async getAssignedSubjects(classId: number, sectionId: number): Promise<SubjectAssigned[]> {
+  /**
+   * The subjects (and their teacher) assigned to a class/section.
+   *
+   * `academicId` defaults to the active year. Passing one reads that year's assignments by the same
+   * class/section ids — which is only meaningful when the caller resolved the pupil's placement in
+   * that year, as `getStudentResult` does; the ids themselves are per-year rows.
+   */
+  async getAssignedSubjects(
+    classId: number,
+    sectionId: number,
+    academicId?: number
+  ): Promise<SubjectAssigned[]> {
     if (!classId || !sectionId) return [];
     return this.withErrorHandling(async () => {
-      const academicId = await this.getAcademicId();
+      const resolvedAcademicId = academicId ?? (await this.getAcademicId());
       const [assigned] = await this.db
         .select()
         .from(schema.smAssignSubjects)
@@ -102,7 +113,7 @@ export class ResultsRepository extends BaseRepository {
           and(
             eq(schema.smAssignSubjects.classId, classId),
             eq(schema.smAssignSubjects.sectionId, sectionId),
-            eq(schema.smAssignSubjects.academicId, academicId)
+            eq(schema.smAssignSubjects.academicId, resolvedAcademicId)
           )
         )
         .groupBy(schema.smAssignSubjects.teacherId)
@@ -121,7 +132,7 @@ export class ResultsRepository extends BaseRepository {
             eq(schema.smAssignSubjects.classId, classId),
             eq(schema.smAssignSubjects.sectionId, sectionId),
             eq(schema.smAssignSubjects.teacherId, assigned.teacherId),
-            eq(schema.smAssignSubjects.academicId, academicId)
+            eq(schema.smAssignSubjects.academicId, resolvedAcademicId)
           )
         )
         .groupBy(schema.smAssignSubjects.subjectId);
@@ -594,8 +605,15 @@ export class ResultsRepository extends BaseRepository {
           examTypeId: examId,
           academicId: academicId ?? undefined,
         }),
-        this.getCurrentTerm(examId),
-        this.getActiveAcademicYear(),
+        this.getCurrentTerm(examId, academicId ?? undefined),
+        // The year the marks belong to, not the active one: `sessionYear` is printed on the report,
+        // so a historical sheet must name its own year. Falls back to active when the placement year
+        // is unresolved, which is the pre-existing behaviour for an unplaced pupil.
+        academicId === null
+          ? this.getActiveAcademicYear()
+          : this.getAcademicYearById(academicId).then(
+              (year) => year ?? this.getActiveAcademicYear()
+            ),
         // Query 1: Fetch all result records from smResultStores (one per subject)
         this.db
           .select({

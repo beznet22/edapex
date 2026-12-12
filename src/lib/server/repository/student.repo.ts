@@ -867,18 +867,28 @@ export class StudentRepository extends BaseRepository {
     }, "getStudentEditOptions");
   }
 
-  async getStudentsByClassSection(params: { classId: number; sectionId: number }, query?: string) {
-    const { classId, sectionId } = params;
+  /**
+   * Pupils enrolled in a class/section.
+   *
+   * `academicId` defaults to the active year. An explicit year says "as enrolled then", which is the
+   * only way to list a past year's class: its rows carry `is_default = 0`, so the default condition
+   * is dropped for them. With no year passed, conditions are unchanged.
+   */
+  async getStudentsByClassSection(
+    params: { classId: number; sectionId: number; academicId?: number },
+    query?: string
+  ) {
+    const { classId, sectionId, academicId } = params;
     if (!classId || !sectionId) return null;
-    const academicId = await this.getAcademicId();
+    const resolvedAcademicId = academicId ?? (await this.getAcademicId());
 
     const conditions = [
       eq(studentRecords.classId, classId),
       eq(studentRecords.sectionId, sectionId),
-      eq(studentRecords.academicId, academicId),
+      eq(studentRecords.academicId, resolvedAcademicId),
       eq(studentRecords.activeStatus, 1),
       eq(smStudents.activeStatus, 1),
-      eq(studentRecords.isDefault, 1),
+      ...(academicId === undefined ? [eq(studentRecords.isDefault, 1)] : []),
     ];
 
     if (query) {
@@ -1121,9 +1131,26 @@ export class StudentRepository extends BaseRepository {
     return updated.affectedRows > 0;
   }
 
-  async getStudentById(id?: number, isAdminNo = false): Promise<StudentDetails | null> {
+  /**
+   * Resolve a pupil's placement.
+   *
+   * `academicId` defaults to the active year, which is what every existing caller wants. Passing one
+   * asks for the placement the pupil held in *that* year instead. The rows are never rewritten by a
+   * promotion — each year keeps its own enrolment, with `is_default = 1` only on the current one —
+   * so a past year is resolvable long after the pupil has moved on, and `queryResultData` then reads
+   * the marks stored under that same year.
+   *
+   * The `isDefault` condition is dropped only for an explicit year: a historic row is never the
+   * default, so demanding it would make every past year return an unplaced pupil. With no year
+   * passed the conditions are exactly what they were.
+   */
+  async getStudentById(
+    id?: number,
+    isAdminNo = false,
+    academicId?: number
+  ): Promise<StudentDetails | null> {
     if (!id) return null;
-    const academicId = await this.getAcademicId();
+    const resolvedAcademicId = academicId ?? (await this.getAcademicId());
     const field = isAdminNo ? smStudents.admissionNo : smStudents.id;
 
     const [student] = await this.db
@@ -1163,9 +1190,9 @@ export class StudentRepository extends BaseRepository {
         studentRecords,
         and(
           eq(smStudents.id, studentRecords.studentId),
-          eq(studentRecords.academicId, academicId),
+          eq(studentRecords.academicId, resolvedAcademicId),
           eq(studentRecords.activeStatus, 1),
-          eq(studentRecords.isDefault, 1),
+          ...(academicId === undefined ? [eq(studentRecords.isDefault, 1)] : []),
         ),
       )
       .leftJoin(smClasses, eq(studentRecords.classId, smClasses.id))

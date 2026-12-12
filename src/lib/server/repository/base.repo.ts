@@ -203,13 +203,31 @@ export class BaseRepository {
       .where(and(eq(smExamTypes.activeStatus, 1), eq(smExamTypes.academicId, yearId)));
   }
 
-  async getCurrentTerm(examId?: number): Promise<ExamType> {
+  /**
+   * Resolve an exam term.
+   *
+   * Without `examId` this is "the current term of the active year", which is what the chat context
+   * wants. With one, the term is looked up **by id alone**: exam ids are globally unique, so the
+   * active-year condition only ever turned a valid historical term into `undefined` — which is how a
+   * 2025 report came back with an empty term and the *active* year's `sessionYear` stamped on it.
+   * `academicId` overrides the year for the no-examId case.
+   */
+  async getCurrentTerm(examId?: number, academicId?: number): Promise<ExamType> {
     const field = examId ? eq(smExamTypes.id, examId) : undefined;
-    const academicId = await this.getAcademicId();
+    const resolvedAcademicId =
+      academicId ?? (examId ? undefined : await this.getAcademicId());
     const [examType] = await this.db
       .select({ id: smExamTypes.id, title: smExamTypes.title })
       .from(smExamTypes)
-      .where(and(eq(smExamTypes.activeStatus, 1), eq(smExamTypes.academicId, academicId), field))
+      .where(
+        and(
+          eq(smExamTypes.activeStatus, 1),
+          ...(resolvedAcademicId === undefined
+            ? []
+            : [eq(smExamTypes.academicId, resolvedAcademicId)]),
+          field
+        )
+      )
       .orderBy(desc(smExamTypes.createdAt)) // Or desc(smExamTypes.id)
       .limit(1);
 

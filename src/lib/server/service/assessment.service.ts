@@ -562,22 +562,29 @@ export class AssessmentService {
   }
 
   /**
+   * Assemble one pupil's marksheet — the object the report template renders.
+   *
    * @param id id of the student
-   * @param examId  exam term id
-   * @param adminNo admission number of the student
+   * @param examId exam term id
+   * @param isAdminNo look the pupil up by admission number instead of id
    * @param withImages whether to include images in the response
-   * @returns Marksheet
+   *
+   * `academicId` selects the year the placement (and therefore the marks) is read from. Absent, it
+   * is the active year, which is what publishing, the parent link and the PDF route all want. It is
+   * forwarded to the placement lookup only; `queryResultData` already keys its rows off the resolved
+   * `student.academicId`, so no other layer needs to know.
    */
   async getStudentResult(params: {
     id?: number;
     examId: number;
     isAdminNo?: boolean;
     withImages?: boolean;
+    academicId?: number;
   }): Promise<Marksheet | null> {
-    const { id, examId, isAdminNo, withImages } = params;
+    const { id, examId, isAdminNo, withImages, academicId } = params;
     const studentData = isAdminNo
-      ? await this.student().getStudentById(id, isAdminNo)
-      : await this.student().getStudentById(id);
+      ? await this.student().getStudentById(id, isAdminNo, academicId)
+      : await this.student().getStudentById(id, undefined, academicId);
 
     if (!studentData) return null;
     const resultData = await this.result().queryResultData(studentData, examId);
@@ -636,7 +643,11 @@ export class AssessmentService {
       maxScores: records.length * 100,
     };
 
-    const subjects = await this.result().getAssignedSubjects(studentData.classId || 0, studentData.sectionId || 0);
+    const subjects = await this.result().getAssignedSubjects(
+      studentData.classId || 0,
+      studentData.sectionId || 0,
+      academicId
+    );
     return {
       subjects,
       school,
@@ -891,8 +902,8 @@ export class AssessmentService {
    * callers do not have to import the legacy `studentRepo`/`resultRepo`/
    * `staffRepo` module-level singletons.
    */
-  async getClassSections() {
-    return this.result().getClassSections();
+  async getClassSections(options: { schoolId?: number; academicId?: number } = {}) {
+    return this.result().getClassSections(options);
   }
 
   async getAssignedClassSection(
@@ -909,12 +920,12 @@ export class AssessmentService {
     return this.student().getStudentsByStaffId(staffId);
   }
 
-  async getStudentsByClassSection(params: { classId: number; sectionId: number }) {
+  async getStudentsByClassSection(params: { classId: number; sectionId: number; academicId?: number }) {
     return this.student().getStudentsByClassSection(params);
   }
 
-  async getAssignedSubjects(classId: number, sectionId: number) {
-    return this.result().getAssignedSubjects(classId, sectionId);
+  async getAssignedSubjects(classId: number, sectionId: number, academicId?: number) {
+    return this.result().getAssignedSubjects(classId, sectionId, academicId);
   }
 
   async getMappingData(classId: number, sectionId: number) {
