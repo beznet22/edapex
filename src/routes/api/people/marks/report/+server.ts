@@ -7,6 +7,9 @@ import { getDatabase } from "$lib/server/db";
 import { ScopedRepositoryProvider } from "$lib/server/mastra/scoped-repository";
 import { StudentRepository } from "$lib/server/repository/student.repo";
 import type { Marksheet } from "$lib/schema/marksheet";
+import { render } from "svelte/server";
+import { pageToHtml } from "$lib/server/helpers";
+import ResultTemplate from "$lib/components/template/ResultTemplate.svelte";
 
 /**
  * Raw marksheet JSON for a whole class/section, ready to hand to an external renderer.
@@ -27,6 +30,11 @@ import type { Marksheet } from "$lib/schema/marksheet";
  * - `sectionId` — optional. Omit to cover every section of the class.
  * - `images=1` — base64-embeds pupil and school photos. The default is off: it makes the payload
  *   several times larger, and photo paths are exactly what broke publishing once (`EISDIR`).
+ * - `html=1` — also render each sheet through `ResultTemplate` and return the HTML beside the JSON
+ *   (`sheets[i].html`), which is the exact document the PDF route prints. Off by default: HTML is
+ *   ~30 KB a sheet, so a whole class is megabytes of markup nobody asked for.
+ * - `studentId=` — one pupil only, instead of the whole section/class. Handy for eyeballing a
+ *   single report.
  *
  * The year is resolved **before** anything is read, and the exam term is checked against it. Term
  * ids are not unique across years — each rollover clones them — so accepting a term from another
@@ -81,7 +89,10 @@ export const GET: RequestHandler = async ({ url }) => {
   const sections =
     sectionId === null ? await sectionIdsForClass(assessment, classId, year.id) : [sectionId];
 
-  const sheets: Marksheet[] = [];
+  const withHtml = url.searchParams.get("html") === "1";
+  const onlyStudentId = positiveIntOrNull(url.searchParams.get("studentId"));
+
+  const sheets: (Marksheet & { html?: string })[] = [];
   const skipped: { studentId: number; name: string | null; reason: string }[] = [];
 
   for (const currentSectionId of sections) {
@@ -94,6 +105,7 @@ export const GET: RequestHandler = async ({ url }) => {
 
     for (const pupil of roster) {
       if (pupil.id === null) continue;
+      if (onlyStudentId !== null && pupil.id !== onlyStudentId) continue;
       const sheet = await assessment.getStudentResult({
         id: pupil.id,
         examId: examTypeId,
@@ -101,7 +113,7 @@ export const GET: RequestHandler = async ({ url }) => {
         academicId: year.id,
       });
       if (sheet) {
-        sheets.push(sheet);
+        sheets.push(withHtml ? { ...sheet, html: renderSheet(sheet) } : sheet);
       } else {
         skipped.push({
           studentId: pupil.id,
@@ -127,6 +139,18 @@ export const GET: RequestHandler = async ({ url }) => {
     sheets,
   });
 };
+
+/**
+ * The exact document the PDF route prints for this sheet.
+ *
+ * Rendered the same way `api/people/marks/pdf/[studentId]` does — `ResultTemplate` through
+ * `pageToHtml` — so what comes back here is what the PDF contains, minus the PDF converter. A
+ * template error fails the whole request rather than returning a sheet with no HTML quietly.
+ */
+function renderSheet(sheet: Marksheet): string {
+  const { body, head } = render(ResultTemplate, { props: { data: sheet } });
+  return pageToHtml(body, head);
+}
 
 /** Every section a class runs in that year, so `sectionId` can be omitted. */
 async function sectionIdsForClass(
