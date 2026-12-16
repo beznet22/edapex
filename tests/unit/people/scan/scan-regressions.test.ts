@@ -88,9 +88,10 @@ describe("regression: batch publish must not pad with the first student's class"
     expect(createAt).toBeGreaterThan(loopAt);
   });
 
-  it("still refuses to publish a draft", async () => {
+  it("still refuses to publish a draft, but allows re-publishing a published row", async () => {
     const source = await readFile("src/lib/server/people/scan/scan-publish.ts", "utf8");
-    expect(source).toContain('new Set(["committed"])');
+    expect(source).toContain('new Set(["committed", "published"])');
+    expect(source).not.toContain('envelope.status === "published"');
   });
 });
 

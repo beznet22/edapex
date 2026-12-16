@@ -18,9 +18,11 @@ import type { ScanEnvelope } from "./scan-types";
  * commit, the publisher's own check reports "already sent" and would block the first publish.
  *
  * Rather than change shared behaviour for existing flows — which would allow duplicate emails
- * from the legacy path — idempotency lives in the envelope: a scan may only publish from
- * `committed`, and it is moved to `published` immediately after a successful send. A second
- * publish attempt is refused here, before any SMTP call.
+ * from the legacy path — idempotency lives in the envelope: a scan publishes from `committed`
+ * (first send) or `published` (re-send on request), and is moved to `published` immediately
+ * after a successful send. Publishing a `published` row again is deliberate: a parent who asks
+ * for the result a second time needs staff to be able to send it, and `resend: true` already
+ * bypasses the publisher's own already-sent check.
  */
 
 export interface PublishScanInput {
@@ -45,13 +47,13 @@ export interface PublishScanOutput {
   skipped: number;
 }
 
-const PUBLISHABLE: ReadonlySet<string> = new Set(["committed"]);
+const PUBLISHABLE: ReadonlySet<string> = new Set(["committed", "published"]);
 
 export async function publishScans(input: PublishScanInput): Promise<PublishScanOutput> {
   const outcomes: PublishOutcome[] = [];
 
-  // Only students whose envelope says `committed` are eligible. `published` is skipped rather
-  // than re-sent; drafts and failures are refused with a reason the UI can show per row.
+  // Students whose envelope says `committed` or `published` are eligible: a second publish is the
+  // staff-initiated re-send. Drafts and failures are refused with a reason the UI can show per row.
   const eligible: number[] = [];
   for (const studentId of input.studentIds) {
     const envelope: ScanEnvelope | null = await readScanEnvelope({
@@ -62,10 +64,6 @@ export async function publishScans(input: PublishScanInput): Promise<PublishScan
 
     if (!envelope) {
       outcomes.push({ studentId, status: "failed", message: "No scan record for this student" });
-      continue;
-    }
-    if (envelope.status === "published") {
-      outcomes.push({ studentId, status: "skipped", message: "Already published" });
       continue;
     }
     if (!PUBLISHABLE.has(envelope.status)) {

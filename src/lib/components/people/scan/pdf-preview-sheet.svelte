@@ -23,6 +23,7 @@
     loading = false,
     error = null,
     canPublish = false,
+    publishLabel = "Publish",
     publishing = false,
     onpublish,
   }: {
@@ -32,6 +33,8 @@
     loading?: boolean;
     error?: string | null;
     canPublish?: boolean;
+    /** The preview serves a first publish and a re-send, so the label says which. */
+    publishLabel?: string;
     publishing?: boolean;
     onpublish?: () => void;
   } = $props();
@@ -78,7 +81,7 @@
       </Button>
       {#if canPublish && onpublish}
         <Button disabled={publishing} onclick={onpublish}>
-          {publishing ? "Publishing…" : "Publish"}
+          {publishing ? "Publishing…" : publishLabel}
         </Button>
       {/if}
     </div>

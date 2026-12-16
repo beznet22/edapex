@@ -647,7 +647,9 @@
   bind:open={pdfOpen}
   studentName={pdfStudent?.fullName ?? ""}
   {pdfUrl}
-  canPublish={pdfStudent?.scanStatus === "committed"}
+  canPublish={pdfStudent?.scanStatus === "committed" ||
+    pdfStudent?.scanStatus === "published"}
+  publishLabel={pdfStudent?.scanStatus === "published" ? "Publish again" : "Publish"}
   {publishing}
   onpublish={() => void handlePublishOne()}
 />

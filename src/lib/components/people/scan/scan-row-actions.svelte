@@ -16,7 +16,7 @@
    *   Extracting   → disabled `Extracting…` badge + spinner, no menu
    *   Draft        → `Review & Save`, `Re-scan`
    *   Uploaded     → `View Mark`, menu: `View Result`, `Publish`, `Re-scan`
-   *   Published    → `View Result`, menu: `View Mark` (read-only), `Edit & Re-publish`
+   *   Published    → `View Result`, menu: `View Mark` (read-only), `Publish again`, `Edit & Re-publish`
    *   Error        → `Retry`, menu: `Re-scan`, `View Error`
    */
   let {
@@ -138,6 +138,9 @@
         {:else if status === "published"}
           <DropdownMenu.Item class={itemClass} onclick={() => onViewMark?.()}>
             View Mark (read-only)
+          </DropdownMenu.Item>
+          <DropdownMenu.Item class={itemClass} onclick={() => onPublish?.()}>
+            Publish again
           </DropdownMenu.Item>
           <DropdownMenu.Item class={itemClass} onclick={() => onRepublish?.()}>
             Edit &amp; Re-publish
